@@ -191,7 +191,9 @@ h1 { margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -0.01em; line
 .side-item[aria-current="page"] { background: var(--accent-soft); }
 .side-item[aria-current="page"] .name { color: var(--accent-text); }
 .side-item .text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
-.side-item .name { font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.side-item .line { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.side-item .name { flex: 1; min-width: 0; font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.side-item .port { flex: none; font-family: var(--mono); font-size: 11px; color: var(--muted); }
 .side-item .sub { font-family: var(--mono); font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .side-empty { padding: 8px 10px; color: var(--muted); font-size: 12px; }
 .side-foot { padding: 10px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 6px; }

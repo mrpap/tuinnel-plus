@@ -378,8 +378,10 @@ function renderChrome() {
   },
     dot(t, 'small'),
     h('span', { class: 'text' },
-      h('span', { class: 'name', title: displayName(t) }, displayName(t)),
-      h('span', { class: 'sub', title: hostOf(t) }, `:${t.config.port} → ${hostOf(t)}`)),
+      h('span', { class: 'line' },
+        h('span', { class: 'name', title: displayName(t) }, displayName(t)),
+        h('span', { class: 'port' }, `:${t.config.port}`)),
+      h('span', { class: 'sub', title: hostOf(t) }, hostOf(t))),
   )) : h('li', { class: 'side-empty' }, Object.keys(state.tunnels).length ? 'No matches.' : 'No tunnels yet.'));
 }
 

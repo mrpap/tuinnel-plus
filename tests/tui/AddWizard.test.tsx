@@ -28,10 +28,12 @@ describe('AddWizard', () => {
     await press({ stdin, lastFrame }, ENTER); // confirm port
     await press({ stdin, lastFrame }, ENTER); // accept suggested subdomain
     await press({ stdin, lastFrame }, ENTER); // confirm zone (unchanged — default zone is first in the list)
+    await press({ stdin, lastFrame }, ENTER); // skip the display name
 
     await waitFor(() => expect(submitted).not.toBeNull());
     expect(submitted?.zone).toBe('example.com');
     expect(submitted?.port).toBe(3000);
+    expect((submitted as any)?.label).toBe('');
   });
 
   test('submits the newly selected zone when changed', async () => {
@@ -50,10 +52,30 @@ describe('AddWizard', () => {
     await press({ stdin, lastFrame }, ENTER); // accept suggested subdomain
     await press({ stdin, lastFrame }, DOWN);  // move to example.org
     await press({ stdin, lastFrame }, ENTER); // confirm zone (changed)
+    await press({ stdin, lastFrame }, ENTER); // skip the display name
 
     await waitFor(() => expect(submitted).not.toBeNull());
     expect(submitted?.zone).toBe('example.org');
     expect(submitted?.port).toBe(3000);
+  });
+
+  test('asks for an optional display name last', async () => {
+    let submitted: Record<string, unknown> | null = null;
+    const { stdin, lastFrame } = render(
+      <AddWizard defaultZone="example.com" zones={[ZONES[0]]} onSubmit={(config) => { submitted = config; }} onCancel={() => {}} />
+    );
+
+    await press({ stdin, lastFrame }, '3000');
+    await press({ stdin, lastFrame }, ENTER); // confirm port
+    await press({ stdin, lastFrame }, ENTER); // accept suggested subdomain (one zone: no zone step)
+    expect(submitted).toBeNull();
+    expect(lastFrame()).toContain('Display name');
+    expect(lastFrame()).toContain('Step 3 of 3');
+    await press({ stdin, lastFrame }, 'Revolter API ');
+    await press({ stdin, lastFrame }, ENTER);
+
+    await waitFor(() => expect(submitted).not.toBeNull());
+    expect(submitted).toMatchObject({ port: 3000, zone: 'example.com', label: 'Revolter API' });
   });
 });
 

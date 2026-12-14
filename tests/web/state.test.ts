@@ -3,7 +3,7 @@ import { describe, test, expect } from 'bun:test';
 import {
   initialState, applySnapshot, applyEvent, applyLogs, needsLogHistory, visibleTunnels, tunnelCounts, stateTone, stateLabel, formatUptime,
   parseRoute, routeHash, validateTunnelForm, nextTheme, themeLabel,
-  oklchToHex, accentHex, ACCENT_PRESETS, DEFAULT_ACCENT_HUE, brandSvg, versionText,
+  oklchToHex, accentHex, ACCENT_PRESETS, DEFAULT_ACCENT_HUE, brandSvg, versionText, displayName, countText,
 } from '../../src/web/state.js';
 
 const wire = (name: string, extra: Record<string, unknown> = {}) => ({
@@ -172,8 +172,45 @@ describe('validateTunnelForm', () => {
   test('accepts valid input, normalizing port and subdomain case', () => {
     expect(validateTunnelForm({ port: '3000', subdomain: 'My-App', zone: 'x.dev', protocol: 'https' })).toEqual({
       ok: true,
-      value: { port: 3000, subdomain: 'my-app', zone: 'x.dev', protocol: 'https' },
+      value: { port: 3000, subdomain: 'my-app', zone: 'x.dev', protocol: 'https', label: '' },
     });
+  });
+
+  test('trims the display name', () => {
+    const r = validateTunnelForm({ port: '3000', subdomain: 'api', zone: 'x.dev', protocol: 'http', label: '  Revolter API ' });
+    expect(r.value.label).toBe('Revolter API');
+  });
+
+  test('rejects a display name over 60 characters', () => {
+    const r = validateTunnelForm({ port: '3000', subdomain: 'api', zone: 'x.dev', protocol: 'http', label: 'x'.repeat(61) });
+    expect(r.ok).toBe(false);
+    expect(Object.keys(r.errors)).toEqual(['label']);
+    expect(validateTunnelForm({ port: '3000', subdomain: 'api', zone: 'x.dev', protocol: 'http', label: 'x'.repeat(60) }).ok).toBe(true);
+  });
+});
+
+describe('display names', () => {
+  const labelled = (name: string, label?: string) => wire(name, { config: { port: 3000, subdomain: name, zone: 'example.com', protocol: 'http', label } });
+
+  test('a tunnel shows its display name, or its name without one', () => {
+    expect(displayName(labelled('api', 'Revolter API'))).toBe('Revolter API');
+    expect(displayName(labelled('api'))).toBe('api');
+    expect(displayName(labelled('api', '   '))).toBe('api');
+  });
+
+  test('tunnels sort by display name, ignoring case', () => {
+    const s = applySnapshot(initialState(), [labelled('web', 'revolter web'), labelled('api', 'Revolter API'), labelled('peggo'), labelled('zz', 'Alpha')]);
+    expect(visibleTunnels(s).map((t: any) => t.name)).toEqual(['zz', 'peggo', 'api', 'web']);
+  });
+
+  test('search also matches the display name', () => {
+    const s = applySnapshot(initialState(), [labelled('api', 'Revolter API'), labelled('peggo')]);
+    expect(visibleTunnels({ ...s, filter: 'revolter' }).map((t: any) => t.name)).toEqual(['api']);
+  });
+
+  test('the sidebar counter says how many are running', () => {
+    expect(countText({ total: 15, running: 13, stopped: 2 })).toBe('13 of 15 running');
+    expect(countText({ total: 0, running: 0, stopped: 0 })).toBe('0 of 0 running');
   });
 });
 

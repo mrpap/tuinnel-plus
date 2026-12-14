@@ -45,8 +45,8 @@ function fakeClient(tunnels: TunnelRuntime[] = []) {
         if (!map.has(name)) map.set(name, { ...runtime(name, 'stopped', tc.port), config: { ...tc } });
       }
     },
-    create: async (o: { port: number; subdomain: string; zone: string }) => {
-      calls.push(`create:${o.subdomain}:${o.port}:${o.zone}`);
+    create: async (o: { port: number; subdomain: string; zone: string; label?: string }) => {
+      calls.push(`create:${o.subdomain}:${o.port}:${o.zone}${o.label ? `:${o.label}` : ''}`);
       map.set(o.subdomain, runtime(o.subdomain, 'stopped', o.port));
       return o.subdomain;
     },
@@ -145,6 +145,29 @@ describe('CLI commands on the daemon', () => {
     expect(stderr).toContain('Added tunnel "x"');
     expect(stderr).toContain('tuinnel-plus up 3000');
     expect(process.exitCode).toBe(0);
+  });
+
+  test('add passes a display name to a running service', async () => {
+    writeConfig({ version: 1, apiToken: 'tok', defaultZone: 'example.com', tunnels: {} });
+    const client = fakeClient();
+    await addCommand('3000', { subdomain: 'x', label: 'Revolter X' }, async () => client as any);
+    expect(client.calls).toEqual(['reload', 'create:x:3000:example.com:Revolter X', 'close']);
+    expect(process.exitCode).toBe(0);
+  });
+
+  test('add without a running service saves the trimmed display name', async () => {
+    writeConfig({ version: 1, apiToken: 'tok', defaultZone: 'example.com', tunnels: {} });
+    await addCommand('3001', { subdomain: 'y', zone: 'example.com', label: ' Revolter Y ' }, async () => null);
+    expect(readConfig()?.tunnels.y?.label).toBe('Revolter Y');
+  });
+
+  test('add refuses a display name over 60 characters before doing anything', async () => {
+    writeConfig({ version: 1, apiToken: 'tok', defaultZone: 'example.com', tunnels: {} });
+    const client = fakeClient();
+    await addCommand('3000', { subdomain: 'x', label: 'x'.repeat(61) }, async () => client as any);
+    expect(client.calls).toEqual([]);
+    expect(stderr).toContain('at most 60 characters');
+    expect(process.exitCode).toBe(1);
   });
 
   test('add refuses a name the running service already has', async () => {

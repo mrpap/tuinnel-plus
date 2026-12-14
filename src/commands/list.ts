@@ -1,6 +1,7 @@
 import Table from 'cli-table3';
 import { readConfig } from '../config/store.js';
 import { logger } from '../utils/logger.js';
+import { byDisplayName } from '../utils/tunnel-order.js';
 
 export async function listCommand(options: { json?: boolean }): Promise<void> {
   const config = readConfig();
@@ -14,12 +15,16 @@ export async function listCommand(options: { json?: boolean }): Promise<void> {
     return;
   }
 
-  const tunnels = Object.entries(config.tunnels).map(([name, tunnel]) => ({
-    name,
-    port: tunnel.port,
-    hostname: `${tunnel.subdomain}.${tunnel.zone}`,
-    protocol: tunnel.protocol,
-  }));
+  const tunnels = Object.entries(config.tunnels)
+    .map(([name, tunnel]) => ({ name, config: tunnel }))
+    .sort(byDisplayName)
+    .map(({ name, config: tunnel }) => ({
+      name,
+      label: tunnel.label ?? null,
+      port: tunnel.port,
+      hostname: `${tunnel.subdomain}.${tunnel.zone}`,
+      protocol: tunnel.protocol,
+    }));
 
   if (options.json) {
     process.stdout.write(JSON.stringify(tunnels, null, 2) + '\n');
@@ -27,12 +32,12 @@ export async function listCommand(options: { json?: boolean }): Promise<void> {
   }
 
   const table = new Table({
-    head: ['Name', 'Port', 'Hostname', 'Protocol'],
+    head: ['Name', 'Display name', 'Port', 'Hostname', 'Protocol'],
     style: { head: ['cyan'] },
   });
 
   for (const t of tunnels) {
-    table.push([t.name, String(t.port), t.hostname, t.protocol]);
+    table.push([t.name, t.label ?? '', String(t.port), t.hostname, t.protocol]);
   }
 
   console.log(table.toString());

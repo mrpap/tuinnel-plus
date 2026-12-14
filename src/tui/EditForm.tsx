@@ -2,19 +2,22 @@ import React, { useRef, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
 import { StatusMessage, TextInput } from '@inkjs/ui';
 import { Modal } from './Modal.js';
+import { MAX_LABEL_LENGTH } from '../utils/validation.js';
 
 export interface EditFormProps {
-  tunnel: { name: string; port: number; subdomain: string; zone: string };
+  tunnel: { name: string; port: number; subdomain: string; zone: string; label?: string };
   zones: Array<{ id: string; name: string }>;
-  onSubmit: (changes: { port: number; subdomain: string; zone: string }) => void;
+  /** `label` is trimmed; empty clears it. */
+  onSubmit: (changes: { label: string; port: number; subdomain: string; zone: string }) => void;
   onCancel: () => void;
 }
 
-type Field = 'port' | 'subdomain' | 'zone';
-const FIELDS: Field[] = ['port', 'subdomain', 'zone'];
+type Field = 'label' | 'port' | 'subdomain' | 'zone';
+const FIELDS: Field[] = ['label', 'port', 'subdomain', 'zone'];
 
 export function EditForm({ tunnel, zones, onSubmit, onCancel }: EditFormProps) {
-  const [activeField, setActiveField] = useState<Field>('port');
+  const [activeField, setActiveField] = useState<Field>('label');
+  const [label, setLabel] = useState(tunnel.label ?? '');
   const [port, setPort] = useState(String(tunnel.port));
   const [subdomain, setSubdomain] = useState(tunnel.subdomain);
   const [zoneIndex, setZoneIndex] = useState(() => {
@@ -73,24 +76,25 @@ export function EditForm({ tunnel, zones, onSubmit, onCancel }: EditFormProps) {
     }
   });
 
-  function submitForm() {
+  function submitForm(sub = subdomain, zone = zones[zoneIndex]?.name ?? tunnel.zone) {
+    if (label.trim().length > MAX_LABEL_LENGTH) {
+      setActiveField('label');
+      setError(`The display name can be at most ${MAX_LABEL_LENGTH} characters`);
+      return;
+    }
     const num = parseInt(port, 10);
     if (isNaN(num) || num < 1 || num > 65535) {
       setActiveField('port');
       setError('Port must be 1-65535');
       return;
     }
-    if (!subdomain.trim()) {
+    if (!sub.trim()) {
       setActiveField('subdomain');
       setError('Subdomain is required');
       return;
     }
     setError(null);
-    onSubmit({
-      port: num,
-      subdomain: subdomain.trim(),
-      zone: zones[zoneIndex]?.name ?? tunnel.zone,
-    });
+    onSubmit({ label: label.trim(), port: num, subdomain: sub.trim(), zone });
   }
 
   function handlePortSubmit(value: string) {
@@ -102,21 +106,7 @@ export function EditForm({ tunnel, zones, onSubmit, onCancel }: EditFormProps) {
     setSubdomain(value);
     if (zones.length <= 1) {
       // Auto-submit since zone can't change
-      const num = parseInt(port, 10);
-      if (isNaN(num) || num < 1 || num > 65535) {
-        setActiveField('port');
-        setError('Port must be 1-65535');
-        return;
-      }
-      if (!value.trim()) {
-        setError('Subdomain is required');
-        return;
-      }
-      onSubmit({
-        port: num,
-        subdomain: value.trim(),
-        zone: zones.length === 1 ? zones[0].name : tunnel.zone,
-      });
+      submitForm(value, zones.length === 1 ? zones[0].name : tunnel.zone);
     } else {
       setActiveField('zone');
     }
@@ -139,6 +129,26 @@ export function EditForm({ tunnel, zones, onSubmit, onCancel }: EditFormProps) {
             <StatusMessage variant="error">{error}</StatusMessage>
           </Box>
         )}
+
+        {/* Display name field */}
+        <Box marginBottom={1} flexDirection="column">
+          <Text color={fieldColor('label')} bold={activeField === 'label'}>
+            Display name (optional):
+          </Text>
+          {activeField === 'label' ? (
+            <Box>
+              <Text color="cyan">&gt; </Text>
+              <TextInput
+                defaultValue={label}
+                placeholder={tunnel.subdomain}
+                onChange={setLabel}
+                onSubmit={() => setActiveField('port')}
+              />
+            </Box>
+          ) : (
+            <Text>  {label.trim() || <Text dimColor>{tunnel.subdomain}</Text>}</Text>
+          )}
+        </Box>
 
         {/* Port field */}
         <Box marginBottom={1} flexDirection="column">

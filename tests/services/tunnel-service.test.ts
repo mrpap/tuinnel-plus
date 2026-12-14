@@ -206,3 +206,95 @@ describe('TunnelService reload during a recreate', () => {
     expect(svc.get('app')!.config.zone).toBe('example.org');
   });
 });
+
+describe('TunnelService labels', () => {
+  function setup(...names: string[]) {
+    const store = memStore(cfgWith(...names));
+    const cf = fakeCf();
+    const svc = new TunnelService('tok', store, memPids(), cf);
+    svc.loadFromConfig();
+    const changes: Array<{ name: string; label?: string }> = [];
+    svc.on('stateChange', ({ name, tunnel }) => changes.push({ name, label: tunnel.config.label }));
+    return { store, cf, svc, changes };
+  }
+
+  test('create saves the trimmed label', async () => {
+    const { store, svc } = setup();
+    await svc.create({ port: 3000, subdomain: 'api', zone: 'example.com', label: '  Revolter API ' });
+    expect(store.current.tunnels.api.label).toBe('Revolter API');
+    expect(svc.get('api')!.config.label).toBe('Revolter API');
+  });
+
+  test('create leaves a blank label out of the config', async () => {
+    const { store, svc } = setup();
+    await svc.create({ port: 3000, subdomain: 'api', zone: 'example.com', label: '   ' });
+    expect('label' in store.current.tunnels.api).toBe(false);
+  });
+
+  test('changing only the label saves it, tells clients and keeps a running tunnel up', async () => {
+    const { store, cf, svc, changes } = setup('app');
+    await svc.start('app');
+    changes.length = 0;
+    await svc.update('app', { label: 'Revolter App' });
+    expect(store.current.tunnels.app.label).toBe('Revolter App');
+    expect(cf.launched).toHaveLength(1);
+    expect(cf.launched[0].killed).toBe(0);
+    expect(svc.get('app')!.state).toBe('connecting');
+    expect(changes).toEqual([{ name: 'app', label: 'Revolter App' }]);
+  });
+
+  test('changing the label of a running tunnel keeps it marked running, so it comes back after a restart', async () => {
+    const { store, svc } = setup('app');
+    await svc.start('app');
+    await svc.update('app', { label: 'Revolter App' });
+    expect(store.current.tunnels.app.lastState).toBe('running');
+  });
+
+  test('changing the label of a tunnel stopped since loading keeps it marked stopped', async () => {
+    const cfg = cfgWith('app');
+    cfg.tunnels.app.lastState = 'running';
+    const store = memStore(cfg);
+    const svc = new TunnelService('tok', store, memPids(), fakeCf());
+    svc.loadFromConfig();
+    await svc.start('app');
+    await svc.stop('app');
+    await svc.update('app', { label: 'Revolter App' });
+    expect(store.current.tunnels.app.lastState).toBe('stopped');
+  });
+
+  test('changing the label of a stopped tunnel also tells clients', async () => {
+    const { svc, changes } = setup('app');
+    await svc.update('app', { label: 'Revolter App' });
+    expect(changes).toEqual([{ name: 'app', label: 'Revolter App' }]);
+  });
+
+  test('an empty label clears it', async () => {
+    const { store, svc } = setup('app');
+    await svc.update('app', { label: 'Revolter App' });
+    await svc.update('app', { label: '' });
+    expect('label' in store.current.tunnels.app).toBe(false);
+    expect(svc.get('app')!.config.label).toBeUndefined();
+  });
+
+  test('changing the port of a running tunnel still restarts it', async () => {
+    const { cf, svc } = setup('app');
+    await svc.start('app');
+    await svc.update('app', { port: 4000 });
+    expect(cf.launched).toHaveLength(2);
+    expect(cf.launched[0].killed).toBe(1);
+  });
+
+  test('renaming keeps the label', async () => {
+    const { store, svc } = setup('app');
+    await svc.update('app', { label: 'Revolter App' });
+    await svc.update('app', { subdomain: 'web' });
+    expect(store.current.tunnels.web.label).toBe('Revolter App');
+    expect(svc.get('web')!.config.label).toBe('Revolter App');
+  });
+
+  test('a label longer than 60 characters is refused', async () => {
+    const { store, svc } = setup('app');
+    await expect(svc.update('app', { label: 'x'.repeat(61) })).rejects.toThrow('60 characters');
+    expect('label' in store.current.tunnels.app).toBe(false);
+  });
+});

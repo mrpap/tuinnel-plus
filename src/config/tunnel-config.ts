@@ -1,6 +1,6 @@
 import { readConfig, writeConfig, getDefaultConfig, configExists } from './store.js';
 import { suggestSubdomain } from './port-map.js';
-import { validateSubdomain } from '../utils/validation.js';
+import { normalizeLabel, validateSubdomain } from '../utils/validation.js';
 import { prompt } from '../utils/prompt.js';
 import { logger } from '../utils/logger.js';
 import type { TunnelConfig } from './schema.js';
@@ -9,6 +9,8 @@ export interface AddTunnelOptions {
   port: number;
   subdomain?: string;
   zone?: string;
+  /** Display name; blank means none. */
+  label?: string;
   failOnDuplicate?: boolean;
 }
 
@@ -91,6 +93,8 @@ export async function addTunnelToConfig(options: AddTunnelOptions): Promise<AddT
   }
 
   // 4. Save to config
+  const label = normalizeLabel(options.label ?? '');
+  if (label) tunnelConfig.label = label;
   config.tunnels[name] = tunnelConfig;
   writeConfig(config);
 

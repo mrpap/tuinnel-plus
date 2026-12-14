@@ -19,6 +19,7 @@ import { fileStore, type ConfigStore } from '../config/store.js';
 import { parseLogLine, extractRegistration, extractMetricsAddr } from '../cloudflared/log-parser.js';
 import type { ConnectionEvent } from '../types.js';
 import { logger } from '../utils/logger.js';
+import { normalizeLabel } from '../utils/validation.js';
 import { resolveLoopback } from '../utils/port-probe.js';
 
 const MAX_EVENTS = 1000;
@@ -117,6 +118,18 @@ export interface CreateOptions {
   subdomain: string;
   zone: string;
   protocol?: 'http' | 'https';
+  /** Display name; blank means none. */
+  label?: string;
+}
+
+/** What update() can change. */
+export type TunnelChanges = Partial<Pick<CreateOptions, 'port' | 'subdomain' | 'zone' | 'protocol' | 'label'>>;
+
+/** The config with its label set from user input, or without one when blank. */
+function withLabel(config: TunnelConfig, label: string): TunnelConfig {
+  const { label: _old, ...rest } = config;
+  const normalized = normalizeLabel(label);
+  return normalized ? { ...rest, label: normalized } : rest;
 }
 
 function makeRuntime(name: string, config: TunnelConfig): TunnelRuntime {
@@ -174,6 +187,7 @@ export class TunnelService extends EventEmitter {
   async create(opts: CreateOptions): Promise<string> {
     const { port, subdomain, zone, protocol = 'http' } = opts;
     const name = subdomain; // Use subdomain as tunnel name
+    const config = withLabel({ port, subdomain, zone, protocol, lastState: 'stopped' }, opts.label ?? '');
 
     if (this.tunnels.has(name)) {
       throw new Error(`Tunnel "${name}" already exists`);
@@ -182,7 +196,6 @@ export class TunnelService extends EventEmitter {
       throw new Error('No Cloudflare API token configured. Run `tuinnel-plus init` first.');
     }
 
-    const config: TunnelConfig = { port, subdomain, zone, protocol, lastState: 'stopped' };
     const runtime = makeRuntime(name, config);
     this.setState(name, runtime, 'creating');
 
@@ -208,7 +221,7 @@ export class TunnelService extends EventEmitter {
     }
   }
 
-  async update(name: string, changes: Partial<Pick<CreateOptions, 'port' | 'subdomain' | 'zone' | 'protocol'>>): Promise<void> {
+  async update(name: string, changes: TunnelChanges): Promise<void> {
     const runtime = this.tunnels.get(name);
     if (!runtime) {
       throw new Error(`Tunnel "${name}" not found`);
@@ -218,10 +231,9 @@ export class TunnelService extends EventEmitter {
       (changes.zone && changes.zone !== runtime.config.zone);
 
     // Update config fields
-    const updatedConfig: TunnelConfig = {
-      ...runtime.config,
-      ...changes,
-    };
+    const { label, ...fields } = changes;
+    let updatedConfig: TunnelConfig = { ...runtime.config, ...fields };
+    if (label !== undefined) updatedConfig = withLabel(updatedConfig, label);
 
     if (needsRecreate) {
       const newName = updatedConfig.subdomain;
@@ -248,6 +260,7 @@ export class TunnelService extends EventEmitter {
           subdomain: updatedConfig.subdomain,
           zone: updatedConfig.zone,
           protocol: updatedConfig.protocol,
+          label: updatedConfig.label,
         });
       } finally {
         this.recreating.delete(name);
@@ -257,13 +270,16 @@ export class TunnelService extends EventEmitter {
         await this.start(newName);
       }
     } else {
-      // Simple config update (port or protocol change)
+      // Simple config update (port, protocol or label change)
+      const needsRestart = updatedConfig.port !== runtime.config.port || updatedConfig.protocol !== runtime.config.protocol;
       runtime.config = updatedConfig;
       this.persistTunnel(name, updatedConfig);
 
-      // If running, restart to pick up changes
-      if (this.processes.has(name)) {
+      // A running tunnel restarts to pick up a new port or protocol; a label needs no restart
+      if (needsRestart && this.processes.has(name)) {
         await this.restart(name);
+      } else {
+        this.emit('stateChange', { name, state: runtime.state, tunnel: runtime });
       }
     }
   }
@@ -499,6 +515,9 @@ export class TunnelService extends EventEmitter {
   }
 
   private persistTunnelState(name: string, lastState: 'running' | 'stopped'): void {
+    // Keep memory in step too: a later config save (a label change, say) writes it back
+    const runtime = this.tunnels.get(name);
+    if (runtime) runtime.config = { ...runtime.config, lastState };
     const config = this.store.read();
     if (!config || !config.tunnels[name]) return;
     config.tunnels[name] = { ...config.tunnels[name], lastState };

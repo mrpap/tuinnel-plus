@@ -1,6 +1,6 @@
 import { EventEmitter } from 'events';
 import type { TunnelRuntime } from '../types.js';
-import type { CreateOptions } from '../services/tunnel-service.js';
+import type { CreateOptions, TunnelChanges } from '../services/tunnel-service.js';
 import type { TunnelBackend } from '../services/backend.js';
 import type { PurgeResult } from '../services/purge.js';
 import { fromWireEvent, fromWireTunnel, type WireEvent, type WireTunnel } from '../daemon/wire.js';
@@ -113,7 +113,7 @@ export class DaemonClient extends EventEmitter implements TunnelBackend {
     return t.name;
   }
 
-  async update(name: string, changes: Partial<Pick<CreateOptions, 'port' | 'subdomain' | 'zone' | 'protocol'>>): Promise<void> {
+  async update(name: string, changes: TunnelChanges): Promise<void> {
     await this.request('PATCH', this.path(name), changes);
   }
 

@@ -55,6 +55,9 @@ export function MainPanel({ tunnel, focused, activeTab, logFilter, logPaused, lo
             Status: {getStateIndicator(tunnel.state)}
             {'    '}Uptime: {formatUptime(tunnel.connectedAt)}
           </Text>
+          {tunnel.config.label?.trim() && (
+            <Text>Name:   {tunnel.config.label.trim()}</Text>
+          )}
           <Text>Local:  http://localhost:{tunnel.config.port}</Text>
           {tunnel.publicUrl && (
             <Text>Public: {tunnel.publicUrl}</Text>

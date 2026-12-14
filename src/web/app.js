@@ -1,6 +1,6 @@
 import {
   initialState, applySnapshot, applyEvent, applyLogs, needsLogHistory, visibleTunnels, tunnelCounts, isRunning,
-  stateTone, stateLabel, formatUptime, parseRoute, routeHash, validateTunnelForm, knownTheme, nextTheme, themeLabel,
+  stateTone, stateLabel, formatUptime, parseRoute, routeHash, validateTunnelForm, knownTheme, nextTheme, themeLabel, displayName, countText,
   ACCENT_PRESETS, DEFAULT_ACCENT_HUE, accentHex, brandSvg, versionText,
 } from './state.js';
 import { ICONS } from './icons.js';
@@ -367,7 +367,7 @@ function renderChrome() {
   }, icon(n.icon))));
 
   const counts = tunnelCounts(state);
-  $('side-count').textContent = `${counts.running}/${counts.total}`;
+  $('side-count').textContent = countText(counts);
   const items = visibleTunnels({ ...state, show: 'all' });
   patch($('side-list'), items.length ? items.map((t) => h('li', {
     class: 'side-item',
@@ -378,8 +378,8 @@ function renderChrome() {
   },
     dot(t, 'small'),
     h('span', { class: 'text' },
-      h('span', { class: 'name' }, t.name),
-      h('span', { class: 'sub' }, `:${t.config.port} → ${t.config.zone}`)),
+      h('span', { class: 'name', title: displayName(t) }, displayName(t)),
+      h('span', { class: 'sub', title: hostOf(t) }, `:${t.config.port} → ${hostOf(t)}`)),
   )) : h('li', { class: 'side-empty' }, Object.keys(state.tunnels).length ? 'No matches.' : 'No tunnels yet.'));
 }
 
@@ -512,7 +512,7 @@ function tunnelRow(t) {
     h('div', { class: 'who' },
       dot(t, 'ring'),
       h('div', {},
-        h('div', { class: 'name' }, t.name, t.system ? h('span', { class: 'tag accent' }, 'admin UI') : null),
+        h('div', { class: 'name' }, displayName(t), t.system ? h('span', { class: 'tag accent' }, 'admin UI') : null),
         h('div', { class: 'host' }, hostOf(t)))),
     h('div', { class: 'meta' },
       h('span', { class: 'tag' }, t.config.protocol.toUpperCase()),
@@ -539,6 +539,8 @@ function tunnelView(root) {
   let copiedTimer = null;
 
   const pill = h('span', { class: 'status-pill' });
+  const crumbName = h('span', { class: 'here' }, name);
+  const title = h('h1', {}, name);
   const urlLink = h('a', { target: '_blank', rel: 'noopener' });
   const copyBtn = h('button', { class: 'copy-btn', type: 'button', title: 'Copy URL' });
   const actions = h('div', { class: 'head-actions' });
@@ -563,10 +565,10 @@ function tunnelView(root) {
     h('div', { class: 'crumbs' },
       h('button', { type: 'button', onclick: () => go({ view: 'overview' }) }, 'Overview'),
       icon('chevron_right'),
-      h('span', { class: 'here' }, name)),
+      crumbName),
     h('div', { class: 'tunnel-head' },
       h('div', { class: 'titles' },
-        h('div', { class: 'title-line' }, h('h1', {}, name), pill),
+        h('div', { class: 'title-line' }, title, pill),
         h('div', { class: 'url-line' }, urlLink, copyBtn)),
       actions),
     confirmSlot, tabsBar, panel);
@@ -595,6 +597,7 @@ function tunnelView(root) {
         h('span', { style: 'flex:1' }, 'Configuration'),
         t.system ? null : h('button', { class: 'btn', type: 'button', onclick: startEdit }, icon('edit'), 'Edit')),
       h('div', { class: 'kv' }, [
+        ['Display name', t.config.label?.trim() || '—'],
         ['Public URL', urlOf(t)],
         ['Origin', `${t.config.protocol}://localhost:${t.config.port}`],
         ['Subdomain', t.config.subdomain],
@@ -610,6 +613,7 @@ function tunnelView(root) {
     confirmingDelete = false;
     const zoneList = await zoneNames();
     const cfg = t.config;
+    const label = h('input', { class: 'input', value: cfg.label ?? '', placeholder: cfg.subdomain });
     const sub = h('input', { class: 'input mono', value: cfg.subdomain, autocapitalize: 'off', spellcheck: 'false' });
     const zone = selectBox(zoneList.map((z) => ({ value: z, label: z })), cfg.zone, { label: 'Zone' });
     const port = h('input', { class: 'input mono', value: String(cfg.port), inputmode: 'numeric' });
@@ -623,6 +627,7 @@ function tunnelView(root) {
     const form = h('form', { novalidate: true },
       h('div', { class: 'card-head ruled' }, 'Edit configuration'),
       h('div', { class: 'card-body' },
+        field('Display name', label, 'label'),
         h('div', { class: 'grid-fields' },
           field('Subdomain', sub, 'subdomain'),
           field('Zone', zone.el, 'zone'),
@@ -637,13 +642,14 @@ function tunnelView(root) {
       e.preventDefault();
       for (const el of form.querySelectorAll('[data-error]')) el.textContent = '';
       formError.textContent = '';
-      const result = validateTunnelForm({ port: port.value, subdomain: sub.value, zone: zone.select.value, protocol });
+      const result = validateTunnelForm({ port: port.value, subdomain: sub.value, zone: zone.select.value, protocol, label: label.value });
       if (!result.ok) {
         for (const [k, msg] of Object.entries(result.errors)) form.querySelector(`[data-error="${k}"]`).textContent = msg;
         return;
       }
       const changes = {};
       for (const k of ['port', 'subdomain', 'zone', 'protocol']) if (result.value[k] !== cfg[k]) changes[k] = result.value[k];
+      if (result.value.label !== (cfg.label ?? '')) changes.label = result.value.label;
       if (!Object.keys(changes).length) {
         editing = false;
         return renderConfig(state.tunnels[name]);
@@ -667,7 +673,7 @@ function tunnelView(root) {
     });
 
     fill(configCard, form);
-    sub.focus();
+    label.focus();
   }
 
   // Logs
@@ -762,6 +768,8 @@ function tunnelView(root) {
   }
 
   function renderHead(t) {
+    crumbName.textContent = displayName(t);
+    title.textContent = displayName(t);
     const tone = stateTone(t.state);
     pill.className = `status-pill ${tone}`;
     patch(pill, h('span', { class: `dot ${tone}` }), stateLabel(t.state));
@@ -849,6 +857,7 @@ function tunnelView(root) {
 // New tunnel -----------------------------------------------------------------
 
 function newTunnelView(root) {
+  const label = h('input', { class: 'input', placeholder: 'Optional, e.g. My App API' });
   const port = h('input', { class: 'input mono', inputmode: 'numeric', placeholder: '3000' });
   const sub = h('input', { placeholder: 'my-app', autocapitalize: 'off', spellcheck: 'false', 'aria-label': 'Subdomain' });
   const zoneSelect = h('select', { 'aria-label': 'Zone' });
@@ -880,6 +889,7 @@ function newTunnelView(root) {
           h('span', { class: 'field-error', 'data-error': 'subdomain' }),
           h('span', { class: 'field-error', 'data-error': 'zone' })),
         h('div', { class: 'preview' }, icon('public', 'first'), previewTo, icon('arrow_forward'), previewFrom),
+        field('Display name', label, 'label'),
         switchButton('Start it now', startNow, (on) => { startNow = on; }),
         formError),
       h('div', { class: 'card-foot' },
@@ -890,7 +900,7 @@ function newTunnelView(root) {
     e.preventDefault();
     for (const el of form.querySelectorAll('[data-error]')) el.textContent = '';
     formError.textContent = '';
-    const result = validateTunnelForm({ port: port.value, subdomain: sub.value, zone: zoneSelect.value, protocol });
+    const result = validateTunnelForm({ port: port.value, subdomain: sub.value, zone: zoneSelect.value, protocol, label: label.value });
     if (!result.ok) {
       for (const [k, msg] of Object.entries(result.errors)) form.querySelector(`[data-error="${k}"]`).textContent = msg;
       return;

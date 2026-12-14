@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Tunnels can have a display name, set in the web UI, the terminal dashboard or with `add --label`. It is shown instead of the subdomain and lists are sorted by it, so related tunnels stay together. The subdomain, DNS record and Cloudflare tunnel stay as they are, and changing only the display name does not restart a running tunnel
+- The sidebars list tunnels alphabetically, and the web UI's sidebar shows each tunnel's full address
+- The web UI's sidebar counter reads "13 of 15 running" instead of "13/15", which looked like a limit
+- Saving a tunnel's settings without changing its port or protocol no longer restarts it, and other open dashboards see the change right away
+- `list` has a Display name column and is sorted by it; `list --json` includes `label`
 - Releases are tagged and published automatically when a new version is merged into `main`
 
 ## 0.1.5

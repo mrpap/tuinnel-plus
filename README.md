@@ -26,6 +26,7 @@ $ tuinnel-plus
 - **Starts at login or boot** — `tuinnel-plus service install` registers a launchd agent on macOS or a systemd user service on Linux
 - **Terminal dashboard** — Sidebar with fuzzy search, log filtering and scroll-back, command palette (`Ctrl+K`)
 - **Custom domains** — Map local ports to subdomains on domains you own (`app.mysite.com`, `api.mysite.com`)
+- **Display names** — Give a tunnel a name of your own ("Revolter API") without touching its subdomain. Lists are sorted by it, so naming related tunnels alike keeps them together
 - **Quick tunnels** — Zero-config tunnels via `trycloudflare.com` (no account needed)
 - **Remembers what was running** — Tunnels that were running come back after a restart or reboot
 - **Smart defaults** — Suggests subdomain names from `package.json` and well-known ports (4200 = "angular", 5173 = "vite", …)
@@ -191,9 +192,9 @@ Check the setup with `tuinnel-plus doctor`. It verifies the config file, the tok
 | `tuinnel-plus down [names...]` | Stop tunnels |
 | `tuinnel-plus down --all` | Stop all running tunnels |
 | `tuinnel-plus down <name> --clean` | Stop a tunnel and delete it from Cloudflare and the config |
-| `tuinnel-plus add <port>` | Add a tunnel without starting it. With the service running, it also creates the Cloudflare tunnel and DNS record |
+| `tuinnel-plus add <port>` | Add a tunnel without starting it. With the service running, it also creates the Cloudflare tunnel and DNS record. `--label <name>` sets a display name |
 | `tuinnel-plus remove <name>` | Delete a tunnel: stop it and remove it from Cloudflare and the config |
-| `tuinnel-plus list` | List configured tunnels |
+| `tuinnel-plus list` | List configured tunnels, sorted by display name |
 | `tuinnel-plus status` | Show running tunnels and their state |
 | `tuinnel-plus zones` | List your Cloudflare zones |
 | `tuinnel-plus doctor` | Run diagnostics |

@@ -87,6 +87,7 @@ program
   .argument('<port>', 'Local port to tunnel')
   .option('-s, --subdomain <name>', 'Subdomain name (required in non-interactive mode)')
   .option('-z, --zone <domain>', 'Zone/domain to use')
+  .option('-l, --label <name>', 'Display name shown instead of the subdomain')
   .action(async (port: string, options, command) => {
     const globalOpts = command.optsWithGlobals();
     const { addCommand } = await import('./commands/add.js');

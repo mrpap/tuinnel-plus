@@ -160,6 +160,9 @@ function setState(next) {
   render();
 }
 
+/** Whether the page is still the one an action started on: slow actions only move the user if so. */
+const stillOn = (view, name) => route.view === view && (name === undefined || route.name === name);
+
 function go(next) {
   const hash = routeHash(next);
   if (location.hash === hash) mountView();
@@ -664,7 +667,8 @@ function tunnelView(root) {
         if (updated.name !== name) {
           state = applyEvent(state, 'removed', { name });
           state = applyEvent(state, 'added', { name: updated.name, tunnel: updated });
-          go({ view: 'tunnel', name: updated.name });
+          if (stillOn('tunnel', name)) go({ view: 'tunnel', name: updated.name });
+          else { toast(`Saved ${displayName(updated)}`); render(); }
         } else {
           setState(applyEvent(state, 'tunnel', { name, tunnel: updated }));
         }
@@ -799,7 +803,8 @@ function tunnelView(root) {
       state = applyEvent(state, 'removed', { name });
       if (res.warnings.length) toast(`Removed, but Cloudflare cleanup was incomplete: ${res.warnings.join('; ')}`, 'error');
       else toast(`Deleted ${name}`);
-      go({ view: 'overview' });
+      if (stillOn('tunnel', name)) go({ view: 'overview' });
+      else render();
     } catch (err) {
       toast(`Delete failed: ${err.message}`, 'error');
       deleting = false;
@@ -911,7 +916,8 @@ function newTunnelView(root) {
     try {
       const created = await api('/api/tunnels', { method: 'POST', body: { ...result.value, start: startNow } });
       state = applyEvent(state, 'added', { name: created.name, tunnel: created });
-      go({ view: 'tunnel', name: created.name });
+      if (stillOn('new')) go({ view: 'tunnel', name: created.name });
+      else { toast(`Added ${displayName(created)}`); render(); }
     } catch (err) {
       formError.replaceChildren(icon('error'), err.message);
       submit.disabled = false;

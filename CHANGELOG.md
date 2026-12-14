@@ -7,6 +7,7 @@
 - The web UI's sidebar counter reads "13 of 15 running" instead of "13/15", which looked like a limit
 - Saving a tunnel's settings without changing its port or protocol no longer restarts it, and other open dashboards see the change right away
 - `list` has a Display name column and is sorted by it; `list --json` includes `label`
+- Web UI: when a slow save, add or delete finishes after you have moved to another page, you stay there instead of being taken back; a short notice says it is done
 - Releases are tagged and published automatically when a new version is merged into `main`
 
 ## 0.1.5

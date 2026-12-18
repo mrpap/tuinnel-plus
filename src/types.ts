@@ -1,4 +1,5 @@
 import type { TunnelConfig } from './config/schema.js';
+import type { OriginHost } from './utils/origin.js';
 
 /** Tunnel states as rendered in the TUI */
 export type TunnelState =
@@ -24,6 +25,10 @@ export interface TunnelRuntime {
   connectedAt: number;         // timestamp when connected (Date.now())
   lastError: string | null;
   connections: ConnectionEvent[];
+  /** Whether the local service answers, checked while the tunnel runs; null when stopped or unchecked. */
+  origin: 'answering' | 'silent' | null;
+  /** Where the tunnel sends traffic on this machine; null when stopped. */
+  originHost: OriginHost | null;
 }
 
 /** Parsed from cloudflared stderr */

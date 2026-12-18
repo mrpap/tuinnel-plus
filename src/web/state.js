@@ -6,8 +6,15 @@ export function initialState() {
   return { tunnels: {}, logs: {}, historyLoaded: {}, selected: null, filter: '', show: 'all', tab: 'details' };
 }
 
+/** What a tunnel is called on screen: its display name, or its name without one. */
+export function displayName(t) {
+  return t.config.label?.trim() || t.name;
+}
+
+const byText = (a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' });
+
 function sortedNames(tunnels) {
-  return Object.keys(tunnels).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+  return Object.keys(tunnels).sort((a, b) => byText(displayName(tunnels[a]), displayName(tunnels[b])) || byText(a, b));
 }
 
 /** The selection survives only while its tunnel exists. */
@@ -77,7 +84,7 @@ export function isRunning(t) {
   return t.state !== 'stopped' && t.state !== 'error';
 }
 
-/** Tunnels matching the search box and the All/Running/Stopped filter, sorted by name. */
+/** Tunnels matching the search box and the All/Running/Stopped filter, sorted by display name. */
 export function visibleTunnels(state) {
   const q = state.filter.trim().toLowerCase();
   return sortedNames(state.tunnels)
@@ -85,6 +92,7 @@ export function visibleTunnels(state) {
     .filter((t) => state.show === 'running' ? isRunning(t) : state.show === 'stopped' ? !isRunning(t) : true)
     .filter((t) => !q
       || t.name.toLowerCase().includes(q)
+      || (t.config.label ?? '').toLowerCase().includes(q)
       || t.config.subdomain.toLowerCase().includes(q)
       || t.config.zone.toLowerCase().includes(q)
       || String(t.config.port).includes(q));
@@ -96,21 +104,42 @@ export function tunnelCounts(state) {
   return { total: all.length, running, stopped: all.length - running };
 }
 
+export function countText({ running, total }) {
+  return `${running} of ${total} running`;
+}
+
 /** Colour family for a tunnel state: ok | warn | danger | muted. */
 export function stateTone(state) {
   switch (state) {
     case 'connected': return 'ok';
     case 'connecting':
     case 'restarting':
-    case 'creating': return 'warn';
+    case 'creating':
+    case 'port_down': return 'warn';
     case 'error':
-    case 'port_down':
     case 'disconnected': return 'danger';
     default: return 'muted';
   }
 }
 
 export const stateLabel = (state) => state.replace('_', ' ');
+
+/** The state to show: a connected tunnel whose local service doesn't answer shows as port down. */
+export function shownState(t) {
+  return t.state === 'connected' && t.origin === 'silent' ? 'port_down' : t.state;
+}
+
+/** Where the tunnel sends traffic on this machine; localhost when the service hasn't said. */
+export function originUrl(t) {
+  return `${t.config.protocol}://${t.originHost ?? 'localhost'}:${t.config.port}`;
+}
+
+/** Why a running tunnel serves an error page, or '' when its local service answers. */
+export function originNote(t) {
+  if (shownState(t) !== 'port_down') return '';
+  return `Nothing on this machine answers on port ${t.config.port}, so visitors get a Cloudflare error page. ` +
+    'Start the service and the tunnel picks it up on its own, no restart needed.';
+}
 
 export function formatUptime(connectedAt, now = Date.now()) {
   if (!connectedAt) return '—';
@@ -142,9 +171,10 @@ export function routeHash(route) {
 }
 
 const SUBDOMAIN_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+const MAX_LABEL_LENGTH = 60;
 
 /** Client-side mirror of the server's tunnel validation. */
-export function validateTunnelForm({ port, subdomain, zone, protocol }) {
+export function validateTunnelForm({ port, subdomain, zone, protocol, label = '' }) {
   const errors = {};
   const portStr = String(port ?? '').trim();
   const portNum = /^\d+$/.test(portStr) ? Number(portStr) : NaN;
@@ -152,8 +182,10 @@ export function validateTunnelForm({ port, subdomain, zone, protocol }) {
   const sub = String(subdomain ?? '').trim().toLowerCase();
   if (!SUBDOMAIN_RE.test(sub)) errors.subdomain = 'Letters, digits and hyphens; no leading/trailing hyphen; max 63.';
   if (!String(zone ?? '').trim()) errors.zone = 'Choose a zone.';
+  const name = String(label).trim();
+  if (name.length > MAX_LABEL_LENGTH) errors.label = `At most ${MAX_LABEL_LENGTH} characters.`;
   if (Object.keys(errors).length) return { ok: false, errors };
-  return { ok: true, value: { port: portNum, subdomain: sub, zone: zone.trim(), protocol } };
+  return { ok: true, value: { port: portNum, subdomain: sub, zone: zone.trim(), protocol, label: name } };
 }
 
 // -- Theme ---------------------------------------------------------------------

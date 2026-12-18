@@ -7,7 +7,7 @@ import type { TunnelRuntime } from '../types.js';
 import type { TunnelBackend } from '../services/backend.js';
 import { copyToClipboard } from '../utils/clipboard.js';
 import { readConfig, writeConfig, getDefaultConfig, configExists } from '../config/store.js';
-import { Sidebar, filterTunnelNames } from './Sidebar.js';
+import { Sidebar, filterTunnelNames, orderedTunnelNames } from './Sidebar.js';
 import { MainPanel } from './MainPanel.js';
 import { MAX_VISIBLE, filterConnectionEvents } from './LogView.js';
 import { createStateBatcher } from './batch.js';
@@ -122,7 +122,7 @@ export function reducer(state: AppState, action: Action): AppState {
       const tunnels = new Map(state.tunnels);
       tunnels.delete(action.name);
       // Select next available tunnel
-      const keys = Array.from(tunnels.keys());
+      const keys = orderedTunnelNames(tunnels);
       const newSelected = keys.length > 0 ? keys[0] : null;
       const mode: AppMode = tunnels.size === 0 ? 'empty' : state.mode;
       return {
@@ -187,8 +187,7 @@ export function reducer(state: AppState, action: Action): AppState {
       };
 
     case 'UPDATE_SIDEBAR_FILTER': {
-      const names = Array.from(state.tunnels.keys());
-      const matches = filterTunnelNames(names, action.value);
+      const matches = filterTunnelNames(state.tunnels, action.value);
       // Selection follows the matches: keep the current one if it still
       // matches, otherwise jump to the first match.
       const selected = state.selectedTunnel && matches.includes(state.selectedTunnel)
@@ -241,7 +240,7 @@ export function App({ tunnelService, zones, defaultZone, onShutdown, onOnboardin
   const rows = stdout.rows ?? 24;
 
   const initialTunnels = tunnelService.getAll();
-  const tunnelNames = Array.from(initialTunnels.keys());
+  const tunnelNames = orderedTunnelNames(initialTunnels);
 
   const computedMode: AppMode = initialMode
     ?? (initialTunnels.size === 0 ? 'empty' : 'dashboard');
@@ -321,7 +320,7 @@ export function App({ tunnelService, zones, defaultZone, onShutdown, onOnboardin
     }
   }, [state.notification]);
 
-  const tunnelKeys = Array.from(state.tunnels.keys());
+  const tunnelKeys = orderedTunnelNames(state.tunnels);
   const selectedIndex = state.selectedTunnel
     ? tunnelKeys.indexOf(state.selectedTunnel)
     : -1;
@@ -338,7 +337,7 @@ export function App({ tunnelService, zones, defaultZone, onShutdown, onOnboardin
 
   // -- Modal callbacks --
 
-  const handleAddSubmit = async (config: { port: number; subdomain: string; zone: string }) => {
+  const handleAddSubmit = async (config: { port: number; subdomain: string; zone: string; label: string }) => {
     dispatch({ type: 'SET_MODAL', modal: null });
     try {
       const name = await tunnelService.create(config);
@@ -350,7 +349,7 @@ export function App({ tunnelService, zones, defaultZone, onShutdown, onOnboardin
     }
   };
 
-  const handleEditSubmit = async (changes: { port: number; subdomain: string; zone: string }) => {
+  const handleEditSubmit = async (changes: { label: string; port: number; subdomain: string; zone: string }) => {
     if (!state.selectedTunnel) return;
     dispatch({ type: 'SET_MODAL', modal: null });
     try {
@@ -498,7 +497,7 @@ export function App({ tunnelService, zones, defaultZone, onShutdown, onOnboardin
 
     // Sidebar search editing: capture keystrokes; arrows move within matches.
     if (state.sidebarFilterEditing) {
-      const matches = filterTunnelNames(Array.from(state.tunnels.keys()), state.sidebarFilter);
+      const matches = filterTunnelNames(state.tunnels, state.sidebarFilter);
       const idx = state.selectedTunnel ? matches.indexOf(state.selectedTunnel) : -1;
       if (key.escape) {
         dispatch({ type: 'CANCEL_SIDEBAR_SEARCH' });
@@ -688,11 +687,10 @@ export function App({ tunnelService, zones, defaultZone, onShutdown, onOnboardin
 
   const isSingleTunnel = state.tunnels.size === 1;
   const isNarrow = columns < 80;
-  const tunnelList = Array.from(state.tunnels.values());
   // While searching, the sidebar shows only the matching tunnels.
-  const displayedTunnels = state.sidebarFilterEditing
-    ? tunnelList.filter(t => filterTunnelNames([t.name], state.sidebarFilter).length > 0)
-    : tunnelList;
+  const displayedTunnels = (state.sidebarFilterEditing
+    ? filterTunnelNames(state.tunnels, state.sidebarFilter)
+    : tunnelKeys).map(n => state.tunnels.get(n)!);
 
   // Command palette entries. Selection-dependent commands appear only when a
   // tunnel is selected; URL commands only when it has a public URL.
@@ -823,6 +821,7 @@ export function App({ tunnelService, zones, defaultZone, onShutdown, onOnboardin
               port: selectedRuntime.config.port,
               subdomain: selectedRuntime.config.subdomain,
               zone: selectedRuntime.config.zone,
+              label: selectedRuntime.config.label,
             }}
             zones={zones}
             onSubmit={handleEditSubmit}

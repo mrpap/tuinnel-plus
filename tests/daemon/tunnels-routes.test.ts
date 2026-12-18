@@ -66,6 +66,41 @@ describe('tunnel routes', () => {
     expect(res.json.name).toBe('web');
   });
 
+  test('POST /api/tunnels passes the display name on', async () => {
+    const port = await boot(new FakeBackend());
+    const res = await raw(port, { method: 'POST', path: '/api/tunnels', body: { port: 3000, subdomain: 'api', zone: 'example.com', label: 'Revolter API' } });
+    expect(res.status).toBe(201);
+    expect(res.json.config.label).toBe('Revolter API');
+  });
+
+  test('PATCH /api/tunnels/:name changes only the display name', async () => {
+    const backend = new FakeBackend('app');
+    const port = await boot(backend);
+    const res = await raw(port, { method: 'PATCH', path: '/api/tunnels/app', body: { label: 'Revolter App' } });
+    expect(res.status).toBe(200);
+    expect(res.json.name).toBe('app');
+    expect(res.json.config.label).toBe('Revolter App');
+  });
+
+  test('PATCH /api/tunnels/:name passes an empty display name on, to clear it', async () => {
+    const backend = new FakeBackend('app');
+    let seen: unknown;
+    const update = backend.update.bind(backend);
+    backend.update = async (name, changes) => { seen = changes; await update(name, changes); };
+    const port = await boot(backend);
+    await raw(port, { method: 'PATCH', path: '/api/tunnels/app', body: { label: '' } });
+    expect(seen).toEqual({ label: '' });
+  });
+
+  test('a display name over 60 characters → 400', async () => {
+    const port = await boot(new FakeBackend('app'));
+    const long = 'x'.repeat(61);
+    const created = await raw(port, { method: 'POST', path: '/api/tunnels', body: { port: 3000, subdomain: 'api', zone: 'example.com', label: long } });
+    const patched = await raw(port, { method: 'PATCH', path: '/api/tunnels/app', body: { label: long } });
+    expect(created.status).toBe(400);
+    expect(patched.status).toBe(400);
+  });
+
   test('DELETE returns warnings from PartialDeleteError', async () => {
     const backend = new FakeBackend('a');
     backend.failWith.delete = new PartialDeleteError('a', ['DNS x']);

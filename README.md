@@ -26,8 +26,10 @@ $ tuinnel-plus
 - **Starts at login or boot** — `tuinnel-plus service install` registers a launchd agent on macOS or a systemd user service on Linux
 - **Terminal dashboard** — Sidebar with fuzzy search, log filtering and scroll-back, command palette (`Ctrl+K`)
 - **Custom domains** — Map local ports to subdomains on domains you own (`app.mysite.com`, `api.mysite.com`)
+- **Display names** — Give a tunnel a name of your own ("Revolter API") without touching its subdomain. Lists are sorted by it, so naming related tunnels alike keeps them together
 - **Quick tunnels** — Zero-config tunnels via `trycloudflare.com` (no account needed)
 - **Remembers what was running** — Tunnels that were running come back after a restart or reboot
+- **Start in any order** — A tunnel started before its local service picks the service up once it answers, on IPv4 or IPv6, without a restart (quick tunnels on Linux excepted: restart them if the service listens only on IPv6). While nothing answers on the port, the dashboards and `status` show the tunnel as port down
 - **Smart defaults** — Suggests subdomain names from `package.json` and well-known ports (4200 = "angular", 5173 = "vite", …)
 - **Managed binary** — Downloads and manages the `cloudflared` binary for you
 - **Clean deletes** — Removing a tunnel also removes its DNS record and Cloudflare tunnel; `purge` finds leftovers
@@ -191,9 +193,9 @@ Check the setup with `tuinnel-plus doctor`. It verifies the config file, the tok
 | `tuinnel-plus down [names...]` | Stop tunnels |
 | `tuinnel-plus down --all` | Stop all running tunnels |
 | `tuinnel-plus down <name> --clean` | Stop a tunnel and delete it from Cloudflare and the config |
-| `tuinnel-plus add <port>` | Add a tunnel without starting it. With the service running, it also creates the Cloudflare tunnel and DNS record |
+| `tuinnel-plus add <port>` | Add a tunnel without starting it. With the service running, it also creates the Cloudflare tunnel and DNS record. `--label <name>` sets a display name |
 | `tuinnel-plus remove <name>` | Delete a tunnel: stop it and remove it from Cloudflare and the config |
-| `tuinnel-plus list` | List configured tunnels |
+| `tuinnel-plus list` | List configured tunnels, sorted by display name |
 | `tuinnel-plus status` | Show running tunnels and their state |
 | `tuinnel-plus zones` | List your Cloudflare zones |
 | `tuinnel-plus doctor` | Run diagnostics |
@@ -269,10 +271,9 @@ Everything lives in `~/.tuinnel/` (set `TUINNEL_HOME` to use another directory, 
 
 1. On `dev`, bump `version` in `package.json` and add an entry to `CHANGELOG.md`.
 2. Merge `dev` into `main` through a pull request.
-3. Tag the merge commit on `main` and push the tag: `git tag v0.1.1 && git push origin v0.1.1`.
-4. Approve the staged version on npmjs.com (Staged Packages) with two-factor authentication.
+3. Approve the staged version on npmjs.com (Staged Packages) with two-factor authentication.
 
-The release workflow tests and builds the tagged commit, stages it on npm with provenance, and creates the GitHub release. It refuses tags that aren't on `main` or don't match `package.json`. Nothing reaches npm users until the staged version is approved.
+Merging a new version into `main` releases it: the release workflow sees that `package.json` has a version without a tag, tests and builds that commit, stages it on npm with provenance, then tags it and creates the GitHub release. Merges that don't change the version release nothing. Nothing reaches npm users until the staged version is approved.
 
 ## Development
 

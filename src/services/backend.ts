@@ -1,5 +1,5 @@
 import type { TunnelRuntime } from '../types.js';
-import type { CreateOptions, TunnelServiceEvents } from './tunnel-service.js';
+import type { CreateOptions, TunnelChanges, TunnelServiceEvents } from './tunnel-service.js';
 
 /**
  * The tunnel operations a view (TUI, CLI, web API) drives. Satisfied by the
@@ -10,7 +10,7 @@ export interface TunnelBackend {
   getAll(): Map<string, TunnelRuntime>;
   get(name: string): TunnelRuntime | undefined;
   create(opts: CreateOptions): Promise<string>;
-  update(name: string, changes: Partial<Pick<CreateOptions, 'port' | 'subdomain' | 'zone' | 'protocol'>>): Promise<void>;
+  update(name: string, changes: TunnelChanges): Promise<void>;
   delete(name: string): Promise<void>;
   start(name: string): Promise<void>;
   stop(name: string): Promise<void>;

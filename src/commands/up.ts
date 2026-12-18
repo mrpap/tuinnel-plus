@@ -5,7 +5,7 @@ import { resolveNewTunnel } from '../config/tunnel-config.js';
 import { ensureBinary } from '../cloudflared/binary.js';
 import { extractQuickTunnelUrl } from '../cloudflared/log-parser.js';
 import { logger } from '../utils/logger.js';
-import { resolveLoopback } from '../utils/port-probe.js';
+import { chooseOriginHost, localhostFamilies, probeOrigin } from '../utils/origin.js';
 import { validatePort } from '../utils/validation.js';
 import { launchTui } from '../tui/launch.js';
 import type { DaemonClient } from '../client/daemon-client.js';
@@ -54,8 +54,10 @@ async function runQuickTunnels(ports: number[], binaryPath: string): Promise<voi
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
 
+  const localhost = await localhostFamilies();
   for (const port of ports) {
-    const host = await resolveLoopback(port);
+    // A quick tunnel can't be re-pointed, so prefer localhost: it reaches the service whenever it starts
+    const host = chooseOriginHost(await probeOrigin(port), localhost);
     const child = spawn(binaryPath, ['tunnel', '--config', '/dev/null', '--url', `http://${host}:${port}`], {
       stdio: ['ignore', 'pipe', 'pipe'],
       detached: false,

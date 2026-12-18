@@ -190,11 +190,36 @@ describe('extractRegistration', () => {
     expect(extractRegistration('Starting tunnel')).toBeNull();
   });
 
-  test('partial match (missing field) returns null', () => {
-    // Missing protocol
-    expect(extractRegistration(
+  test('cloudflared 2026.12 lines, with key_exchange and signature_algorithm fields, still register', () => {
+    const result = extractRegistration(
+      '2026-12-18T14:50:18Z INF Registered tunnel connection connIndex=0 connection=f9e6d874-d37a-4047-a6f3-0b61eb7a1197 ' +
+      'event=0 ip=198.41.192.107 key_exchange=X25519MLKEM768 location=arn10 protocol=quic signature_algorithm=ECDSA',
+    );
+    expect(result).toEqual({
+      connIndex: 0,
+      connectionId: 'f9e6d874-d37a-4047-a6f3-0b61eb7a1197',
+      edgeIp: '198.41.192.107',
+      location: 'arn10',
+      protocol: 'quic',
+    });
+  });
+
+  test('fields in another order still register', () => {
+    const result = extractRegistration(
+      'Registered tunnel connection protocol=http2 location=LAX ip=1.2.3.4 connection=abc connIndex=3',
+    );
+    expect(result).toMatchObject({ connIndex: 3, connectionId: 'abc', edgeIp: '1.2.3.4', location: 'LAX', protocol: 'http2' });
+  });
+
+  test('a missing detail field is left out, but the connection still registers', () => {
+    const result = extractRegistration(
       'Registered tunnel connection connIndex=0 connection=abc event=0 ip=1.2.3.4 location=LAX',
-    )).toBeNull();
+    );
+    expect(result).toEqual({ connIndex: 0, connectionId: 'abc', edgeIp: '1.2.3.4', location: 'LAX' });
+  });
+
+  test('a registration line without a connIndex is not a registration', () => {
+    expect(extractRegistration('Registered tunnel connection connection=abc ip=1.2.3.4')).toBeNull();
   });
 
   test('various datacenter codes are preserved', () => {

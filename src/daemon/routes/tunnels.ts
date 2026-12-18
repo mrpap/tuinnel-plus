@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { TunnelConfigSchema } from '../../config/schema.js';
 import { PartialDeleteError } from '../../services/tunnel-service.js';
-import { validateSubdomain } from '../../utils/validation.js';
+import { MAX_LABEL_LENGTH, validateSubdomain } from '../../utils/validation.js';
 import { toWireTunnel, type WireTunnel } from '../wire.js';
 import { HttpError, sendJson, type DaemonDeps } from '../server.js';
 import { isTunneled } from '../guard.js';
@@ -15,12 +15,17 @@ export const subdomain = z.string().refine((s) => validateSubdomain(s, false) !=
   message: 'Must be lowercase alphanumeric with hyphens, cannot start or end with a hyphen, max 63 characters',
 });
 const protocol = TunnelConfigSchema.shape.protocol.removeDefault().optional();
+// Trimmed and cleared (when blank) by the service
+const label = z.string().refine((s) => s.trim().length <= MAX_LABEL_LENGTH, {
+  message: `The display name can be at most ${MAX_LABEL_LENGTH} characters`,
+}).optional();
 
 const CreateBody = z.object({
   port,
   subdomain,
   zone: z.string().min(1),
   protocol,
+  label,
   start: z.boolean().optional(),
 });
 
@@ -29,6 +34,7 @@ const UpdateBody = z.object({
   subdomain: subdomain.optional(),
   zone: z.string().min(1).optional(),
   protocol,
+  label,
 });
 
 export function registerTunnelRoutes(router: Router, deps: DaemonDeps): void {

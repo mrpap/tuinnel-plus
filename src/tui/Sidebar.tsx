@@ -1,8 +1,9 @@
 import React, { useMemo } from 'react';
 import { Box, Text } from 'ink';
 import type { TunnelRuntime } from '../types.js';
-import { getStateDisplay } from './state-display.js';
+import { getStateDisplay, shownState } from './state-display.js';
 import { color } from './use-color.js';
+import { byDisplayName, displayName } from '../utils/tunnel-order.js';
 
 export interface SidebarProps {
   tunnels: TunnelRuntime[];
@@ -13,15 +14,21 @@ export interface SidebarProps {
   onSelect?: (name: string) => void;
 }
 
+/** Tunnel names in display order (by display name). Shared with App so the list and navigation agree. */
+export function orderedTunnelNames(tunnels: Map<string, TunnelRuntime>): string[] {
+  return [...tunnels.values()].sort(byDisplayName).map(t => t.name);
+}
+
 /**
- * Case-insensitive substring match of tunnel names. Shared with App so the
- * search box, selection-follow, and navigation all filter identically.
- * A null/empty query matches everything.
+ * Names, in display order, of the tunnels whose name or display name contains the query,
+ * ignoring case. Shared with App so the search box, selection-follow, and navigation all
+ * filter identically. A null/empty query matches everything.
  */
-export function filterTunnelNames(names: string[], query: string | null): string[] {
+export function filterTunnelNames(tunnels: Map<string, TunnelRuntime>, query: string | null): string[] {
   const q = (query ?? '').trim().toLowerCase();
+  const names = orderedTunnelNames(tunnels);
   if (!q) return names;
-  return names.filter(n => n.toLowerCase().includes(q));
+  return names.filter(n => n.toLowerCase().includes(q) || displayName(tunnels.get(n)!).toLowerCase().includes(q));
 }
 
 export function Sidebar({ tunnels, selectedTunnel, focused, height, searchQuery }: SidebarProps) {
@@ -81,12 +88,13 @@ export function Sidebar({ tunnels, selectedTunnel, focused, height, searchQuery 
       )}
       {visibleTunnels.map(tunnel => {
         const isSelected = tunnel.name === selectedTunnel;
-        const { symbol, color: stateColor } = getStateDisplay(tunnel.state);
+        const { symbol, color: stateColor } = getStateDisplay(shownState(tunnel));
         const portStr = `:${tunnel.config.port}`;
-        // Compact: one line per tunnel — symbol + name + port
-        const nameDisplay = tunnel.name.length > 12
-          ? tunnel.name.substring(0, 11) + '\u2026'
-          : tunnel.name;
+        // Compact: one line per tunnel — symbol + display name + port
+        const shown = displayName(tunnel);
+        const nameDisplay = shown.length > 12
+          ? shown.substring(0, 11) + '\u2026'
+          : shown;
 
         return (
           <Text

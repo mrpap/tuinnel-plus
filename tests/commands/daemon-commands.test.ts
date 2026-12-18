@@ -1,3 +1,4 @@
+import { createServer } from 'net';
 import { describe, test, expect, beforeEach, afterEach } from 'bun:test';
 import { EventEmitter } from 'events';
 import { rmSync } from 'fs';
@@ -28,6 +29,8 @@ function runtime(name: string, state: TunnelState, port = 3000): TunnelRuntime {
     uptime: 0,
     lastError: null,
     connections: [],
+    origin: null,
+    originHost: null,
   };
 }
 
@@ -45,8 +48,8 @@ function fakeClient(tunnels: TunnelRuntime[] = []) {
         if (!map.has(name)) map.set(name, { ...runtime(name, 'stopped', tc.port), config: { ...tc } });
       }
     },
-    create: async (o: { port: number; subdomain: string; zone: string }) => {
-      calls.push(`create:${o.subdomain}:${o.port}:${o.zone}`);
+    create: async (o: { port: number; subdomain: string; zone: string; label?: string }) => {
+      calls.push(`create:${o.subdomain}:${o.port}:${o.zone}${o.label ? `:${o.label}` : ''}`);
       map.set(o.subdomain, runtime(o.subdomain, 'stopped', o.port));
       return o.subdomain;
     },
@@ -136,6 +139,35 @@ describe('CLI commands on the daemon', () => {
     expect(client.calls).toContain('close');
   });
 
+  test('status shows port down when the service reports nothing answering, without probing itself', async () => {
+    const silent = { ...runtime('a', 'connected', 1), origin: 'silent' as const };
+    const answering = { ...runtime('b', 'connected', 1), origin: 'answering' as const };
+    await statusCommand({ json: true }, async () => fakeClient([silent, answering]) as any);
+    const rows = JSON.parse(stdout);
+    expect(rows.map((r: any) => [r.name, r.status])).toEqual([['a', 'port_down'], ['b', 'connected']]);
+  });
+
+  test('status from an older service probes both loopback addresses itself', async () => {
+    const server = createServer((s) => s.destroy());
+    let port: number;
+    try {
+      port = await new Promise<number>((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(0, '::1', () => resolve((server.address() as { port: number }).port));
+      });
+    } catch {
+      return; // no IPv6 loopback here
+    }
+    try {
+      const old = runtime('a', 'connected', port) as any;
+      delete old.origin;
+      await statusCommand({ json: true }, async () => fakeClient([old]) as any);
+      expect(JSON.parse(stdout)[0].status).toBe('connected');
+    } finally {
+      await new Promise<void>((r) => server.close(() => r()));
+    }
+  });
+
   test('add creates the tunnel through a running service and leaves the config file to it', async () => {
     writeConfig({ version: 1, apiToken: 'tok', defaultZone: 'example.com', tunnels: {} });
     const client = fakeClient();
@@ -145,6 +177,29 @@ describe('CLI commands on the daemon', () => {
     expect(stderr).toContain('Added tunnel "x"');
     expect(stderr).toContain('tuinnel-plus up 3000');
     expect(process.exitCode).toBe(0);
+  });
+
+  test('add passes a display name to a running service', async () => {
+    writeConfig({ version: 1, apiToken: 'tok', defaultZone: 'example.com', tunnels: {} });
+    const client = fakeClient();
+    await addCommand('3000', { subdomain: 'x', label: 'Revolter X' }, async () => client as any);
+    expect(client.calls).toEqual(['reload', 'create:x:3000:example.com:Revolter X', 'close']);
+    expect(process.exitCode).toBe(0);
+  });
+
+  test('add without a running service saves the trimmed display name', async () => {
+    writeConfig({ version: 1, apiToken: 'tok', defaultZone: 'example.com', tunnels: {} });
+    await addCommand('3001', { subdomain: 'y', zone: 'example.com', label: ' Revolter Y ' }, async () => null);
+    expect(readConfig()?.tunnels.y?.label).toBe('Revolter Y');
+  });
+
+  test('add refuses a display name over 60 characters before doing anything', async () => {
+    writeConfig({ version: 1, apiToken: 'tok', defaultZone: 'example.com', tunnels: {} });
+    const client = fakeClient();
+    await addCommand('3000', { subdomain: 'x', label: 'x'.repeat(61) }, async () => client as any);
+    expect(client.calls).toEqual([]);
+    expect(stderr).toContain('at most 60 characters');
+    expect(process.exitCode).toBe(1);
   });
 
   test('add refuses a name the running service already has', async () => {

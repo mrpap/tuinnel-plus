@@ -3,11 +3,12 @@ import { connectIfRunning } from '../client/connect.js';
 import { addTunnelToConfig, resolveNewTunnel } from '../config/tunnel-config.js';
 import { readConfig } from '../config/store.js';
 import { logger } from '../utils/logger.js';
-import { validatePort } from '../utils/validation.js';
+import { normalizeLabel, validatePort } from '../utils/validation.js';
 
 interface AddOptions {
   subdomain?: string;
   zone?: string;
+  label?: string;
   verbose?: boolean;
 }
 
@@ -18,6 +19,7 @@ export async function addCommand(
 ): Promise<void> {
   try {
     const port = validatePort(portStr)!;
+    const label = normalizeLabel(options.label ?? '');
 
     // A running service creates the tunnel (in Cloudflare too) and saves it: it is the only
     // writer of the config while it runs. Don't start one just for this.
@@ -27,7 +29,7 @@ export async function addCommand(
         // The service re-reads the file and token first: tunnels added there by hand, and a
         // token set with `init` since it started, count.
         await client.reload();
-        const { name, config } = await resolveNewTunnel({ port, ...options }, readConfig()?.defaultZone);
+        const { name, config } = await resolveNewTunnel({ port, subdomain: options.subdomain, zone: options.zone }, readConfig()?.defaultZone);
         const existing = client.get(name);
         if (existing) {
           throw new Error(
@@ -35,7 +37,7 @@ export async function addCommand(
             `Use \`tuinnel-plus remove ${name}\` first, or choose a different subdomain.`,
           );
         }
-        await client.create({ port, subdomain: config.subdomain, zone: config.zone });
+        await client.create({ port, subdomain: config.subdomain, zone: config.zone, label });
         logger.success(`Added tunnel "${name}" — ${config.subdomain}.${config.zone} <- :${port}`);
         const sharing = [...client.getAll().values()].find((t) => t.name !== name && t.config.port === port);
         if (sharing) logger.warn(`Port ${port} is also used by "${sharing.name}"; \`tuinnel-plus up ${port}\` starts that one first.`);
@@ -50,6 +52,7 @@ export async function addCommand(
       port,
       subdomain: options.subdomain,
       zone: options.zone,
+      label,
       failOnDuplicate: true,
     });
 

@@ -2,6 +2,11 @@ import { describe, test, expect } from 'bun:test';
 import { ConfigSchema, TunnelConfigSchema } from '../../src/config/schema.js';
 
 describe('TunnelConfigSchema', () => {
+  test('reads a hand-edited display name of any length rather than refusing the whole config', () => {
+    const input = { port: 3000, subdomain: 'app', zone: 'example.com', label: 'x'.repeat(80) };
+    expect(TunnelConfigSchema.safeParse(input).success).toBe(true);
+  });
+
   test('valid config parses correctly', () => {
     const input = { port: 3000, subdomain: 'app', zone: 'example.com', protocol: 'http' };
     const result = TunnelConfigSchema.safeParse(input);

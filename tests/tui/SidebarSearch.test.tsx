@@ -97,32 +97,32 @@ describe('Sidebar fuzzy search', () => {
   test('Esc cancels search and restores the original selection', async () => {
     const { lastFrame, stdin } = renderApp(['angular', 'vite', 'api', 'admin']);
 
-    // angular is selected first by default
+    // admin, first alphabetically, is selected by default
     await press({ stdin, lastFrame }, '/');
     await press({ stdin, lastFrame }, 'vi'); // selection follows to vite
-    // selection actually moved away from angular while searching
+    // selection actually moved away from admin while searching
     expect(lastFrame()).toContain('vite.example.com');
-    expect(lastFrame()).not.toContain('angular.example.com');
+    expect(lastFrame()).not.toContain('admin.example.com');
 
     await press({ stdin, lastFrame }, ESC);
 
     const frame = lastFrame();
     expect(frame).not.toContain('Search:');
-    expect(frame).toContain('angular.example.com'); // original selection restored
+    expect(frame).toContain('admin.example.com'); // original selection restored
     expect(frame).toContain('vite');                // list restored
   });
 
   test('arrows navigate within the filtered matches, skipping non-matches', async () => {
-    // zeta sits between the matches: plain navigation would land on it,
-    // search navigation must skip it and land on apex.
-    const { lastFrame, stdin } = renderApp(['api', 'zeta', 'apex', 'apollo']);
+    // mid sorts between the matches: plain navigation would land on it,
+    // search navigation must skip it and land on pipe.
+    const { lastFrame, stdin } = renderApp(['pipe', 'mid', 'api']);
 
     await press({ stdin, lastFrame }, '/');
-    await press({ stdin, lastFrame }, 'ap'); // matches api, apex, apollo; selection -> api
-    await press({ stdin, lastFrame }, DOWN); // within matches: api -> apex (not zeta)
+    await press({ stdin, lastFrame }, 'pi'); // matches api, pipe; selection -> api
+    await press({ stdin, lastFrame }, DOWN); // within matches: api -> pipe (not mid)
     await press({ stdin, lastFrame }, '\r'); // jump
 
-    expect(lastFrame()).toContain('apex.example.com');
-    expect(lastFrame()).not.toContain('zeta.example.com');
+    expect(lastFrame()).toContain('pipe.example.com');
+    expect(lastFrame()).not.toContain('mid.example.com');
   });
 });

@@ -4,7 +4,7 @@ import type { TunnelRuntime, TunnelMetrics } from '../types.js';
 import { TabBar } from './TabBar.js';
 import { LogView } from './LogView.js';
 import { Metrics } from './Metrics.js';
-import { getStateIndicator } from './state-display.js';
+import { getStateIndicator, shownState } from './state-display.js';
 import { color } from './use-color.js';
 
 export interface MainPanelProps {
@@ -52,10 +52,18 @@ export function MainPanel({ tunnel, focused, activeTab, logFilter, logPaused, lo
           </Text>
           <Text> </Text>
           <Text>
-            Status: {getStateIndicator(tunnel.state)}
+            Status: {getStateIndicator(shownState(tunnel))}
             {'    '}Uptime: {formatUptime(tunnel.connectedAt)}
           </Text>
+          {tunnel.config.label?.trim() && (
+            <Text>Name:   {tunnel.config.label.trim()}</Text>
+          )}
           <Text>Local:  http://localhost:{tunnel.config.port}</Text>
+          {shownState(tunnel) === 'port_down' && (
+            <Text color={color('yellow')}>
+              {'        '}Nothing answers on :{tunnel.config.port}. Start the service; the tunnel picks it up.
+            </Text>
+          )}
           {tunnel.publicUrl && (
             <Text>Public: {tunnel.publicUrl}</Text>
           )}

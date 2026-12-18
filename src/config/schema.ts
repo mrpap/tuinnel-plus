@@ -7,6 +7,11 @@ export const TunnelConfigSchema = z.object({
   protocol: z.enum(['http', 'https']).default('http'),
   lastState: z.enum(['running', 'stopped']).optional(),
   tunnelId: z.string().optional(),
+  /**
+   * Display name shown instead of the subdomain; the subdomain still identifies the tunnel.
+   * Its length is checked where it is set, so a hand-edited one never makes the config unreadable.
+   */
+  label: z.string().optional(),
 });
 
 export const WebConfigSchema = z.object({

@@ -52,7 +52,7 @@ export class FakeBackend extends EventEmitter {
     this.maybeFail('create');
     if (this.tunnels.has(opts.subdomain)) throw new Error(`Tunnel "${opts.subdomain}" already exists`);
     const t = makeRuntime(opts.subdomain, {
-      config: { port: opts.port, subdomain: opts.subdomain, zone: opts.zone, protocol: opts.protocol ?? 'http' },
+      config: { port: opts.port, subdomain: opts.subdomain, zone: opts.zone, protocol: opts.protocol ?? 'http', label: opts.label },
     });
     this.tunnels.set(opts.subdomain, t);
     this.emit('tunnelAdded', { name: t.name, tunnel: t });

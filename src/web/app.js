@@ -1,6 +1,6 @@
 import {
   initialState, applySnapshot, applyEvent, applyLogs, needsLogHistory, visibleTunnels, tunnelCounts, isRunning,
-  stateTone, stateLabel, formatUptime, parseRoute, routeHash, validateTunnelForm, knownTheme, nextTheme, themeLabel,
+  stateTone, stateLabel, formatUptime, parseRoute, routeHash, validateTunnelForm, knownTheme, nextTheme, themeLabel, displayName, countText, shownState, originNote, originUrl,
   ACCENT_PRESETS, DEFAULT_ACCENT_HUE, accentHex, brandSvg, versionText,
 } from './state.js';
 import { ICONS } from './icons.js';
@@ -159,6 +159,9 @@ function setState(next) {
   state = next;
   render();
 }
+
+/** Whether the page is still the one an action started on: slow actions only move the user if so. */
+const stillOn = (view, name) => route.view === view && (name === undefined || route.name === name);
 
 function go(next) {
   const hash = routeHash(next);
@@ -342,7 +345,7 @@ const hostOf = (t) => `${t.config.subdomain}.${t.config.zone}`;
 const urlOf = (t) => t.publicUrl ?? `https://${hostOf(t)}`;
 
 function dot(t, extra = '') {
-  return h('span', { class: `dot ${stateTone(t.state)} ${extra}`.trim(), title: stateLabel(t.state) });
+  return h('span', { class: `dot ${stateTone(shownState(t))} ${extra}`.trim(), title: stateLabel(shownState(t)) });
 }
 
 // -- Chrome: sidebar, mobile bar, theme --------------------------------------
@@ -367,7 +370,7 @@ function renderChrome() {
   }, icon(n.icon))));
 
   const counts = tunnelCounts(state);
-  $('side-count').textContent = `${counts.running}/${counts.total}`;
+  $('side-count').textContent = countText(counts);
   const items = visibleTunnels({ ...state, show: 'all' });
   patch($('side-list'), items.length ? items.map((t) => h('li', {
     class: 'side-item',
@@ -378,8 +381,10 @@ function renderChrome() {
   },
     dot(t, 'small'),
     h('span', { class: 'text' },
-      h('span', { class: 'name' }, t.name),
-      h('span', { class: 'sub' }, `:${t.config.port} → ${t.config.zone}`)),
+      h('span', { class: 'line' },
+        h('span', { class: 'name', title: displayName(t) }, displayName(t)),
+        h('span', { class: 'port' }, `:${t.config.port}`)),
+      h('span', { class: 'sub', title: hostOf(t) }, hostOf(t))),
   )) : h('li', { class: 'side-empty' }, Object.keys(state.tunnels).length ? 'No matches.' : 'No tunnels yet.'));
 }
 
@@ -512,7 +517,7 @@ function tunnelRow(t) {
     h('div', { class: 'who' },
       dot(t, 'ring'),
       h('div', {},
-        h('div', { class: 'name' }, t.name, t.system ? h('span', { class: 'tag accent' }, 'admin UI') : null),
+        h('div', { class: 'name' }, displayName(t), t.system ? h('span', { class: 'tag accent' }, 'admin UI') : null),
         h('div', { class: 'host' }, hostOf(t)))),
     h('div', { class: 'meta' },
       h('span', { class: 'tag' }, t.config.protocol.toUpperCase()),
@@ -539,6 +544,8 @@ function tunnelView(root) {
   let copiedTimer = null;
 
   const pill = h('span', { class: 'status-pill' });
+  const crumbName = h('span', { class: 'here' }, name);
+  const title = h('h1', {}, name);
   const urlLink = h('a', { target: '_blank', rel: 'noopener' });
   const copyBtn = h('button', { class: 'copy-btn', type: 'button', title: 'Copy URL' });
   const actions = h('div', { class: 'head-actions' });
@@ -563,10 +570,10 @@ function tunnelView(root) {
     h('div', { class: 'crumbs' },
       h('button', { type: 'button', onclick: () => go({ view: 'overview' }) }, 'Overview'),
       icon('chevron_right'),
-      h('span', { class: 'here' }, name)),
+      crumbName),
     h('div', { class: 'tunnel-head' },
       h('div', { class: 'titles' },
-        h('div', { class: 'title-line' }, h('h1', {}, name), pill),
+        h('div', { class: 'title-line' }, title, pill),
         h('div', { class: 'url-line' }, urlLink, copyBtn)),
       actions),
     confirmSlot, tabsBar, panel);
@@ -586,6 +593,7 @@ function tunnelView(root) {
   // Details
   const tiles = h('div', { class: 'tiles' });
   const errorNote = h('p', { class: 'error-note' });
+  const originNoteEl = h('p', { class: 'origin-note', role: 'status' });
   const configCard = h('section', { class: 'card' });
 
   function renderConfig(t) {
@@ -595,8 +603,9 @@ function tunnelView(root) {
         h('span', { style: 'flex:1' }, 'Configuration'),
         t.system ? null : h('button', { class: 'btn', type: 'button', onclick: startEdit }, icon('edit'), 'Edit')),
       h('div', { class: 'kv' }, [
+        ['Display name', t.config.label?.trim() || '—'],
         ['Public URL', urlOf(t)],
-        ['Origin', `${t.config.protocol}://localhost:${t.config.port}`],
+        ['Origin', originUrl(t)],
         ['Subdomain', t.config.subdomain],
         ['Zone', t.config.zone],
       ].map(([k, v]) => h('div', { class: 'kv-row' }, h('span', { class: 'k' }, k), h('span', { class: 'v' }, v)))));
@@ -610,6 +619,7 @@ function tunnelView(root) {
     confirmingDelete = false;
     const zoneList = await zoneNames();
     const cfg = t.config;
+    const label = h('input', { class: 'input', value: cfg.label ?? '', placeholder: cfg.subdomain });
     const sub = h('input', { class: 'input mono', value: cfg.subdomain, autocapitalize: 'off', spellcheck: 'false' });
     const zone = selectBox(zoneList.map((z) => ({ value: z, label: z })), cfg.zone, { label: 'Zone' });
     const port = h('input', { class: 'input mono', value: String(cfg.port), inputmode: 'numeric' });
@@ -623,6 +633,7 @@ function tunnelView(root) {
     const form = h('form', { novalidate: true },
       h('div', { class: 'card-head ruled' }, 'Edit configuration'),
       h('div', { class: 'card-body' },
+        field('Display name', label, 'label'),
         h('div', { class: 'grid-fields' },
           field('Subdomain', sub, 'subdomain'),
           field('Zone', zone.el, 'zone'),
@@ -637,13 +648,14 @@ function tunnelView(root) {
       e.preventDefault();
       for (const el of form.querySelectorAll('[data-error]')) el.textContent = '';
       formError.textContent = '';
-      const result = validateTunnelForm({ port: port.value, subdomain: sub.value, zone: zone.select.value, protocol });
+      const result = validateTunnelForm({ port: port.value, subdomain: sub.value, zone: zone.select.value, protocol, label: label.value });
       if (!result.ok) {
         for (const [k, msg] of Object.entries(result.errors)) form.querySelector(`[data-error="${k}"]`).textContent = msg;
         return;
       }
       const changes = {};
       for (const k of ['port', 'subdomain', 'zone', 'protocol']) if (result.value[k] !== cfg[k]) changes[k] = result.value[k];
+      if (result.value.label !== (cfg.label ?? '')) changes.label = result.value.label;
       if (!Object.keys(changes).length) {
         editing = false;
         return renderConfig(state.tunnels[name]);
@@ -656,7 +668,8 @@ function tunnelView(root) {
         if (updated.name !== name) {
           state = applyEvent(state, 'removed', { name });
           state = applyEvent(state, 'added', { name: updated.name, tunnel: updated });
-          go({ view: 'tunnel', name: updated.name });
+          if (stillOn('tunnel', name)) go({ view: 'tunnel', name: updated.name });
+          else { toast(`Saved ${displayName(updated)}`); render(); }
         } else {
           setState(applyEvent(state, 'tunnel', { name, tunnel: updated }));
         }
@@ -667,7 +680,7 @@ function tunnelView(root) {
     });
 
     fill(configCard, form);
-    sub.focus();
+    label.focus();
   }
 
   // Logs
@@ -684,7 +697,7 @@ function tunnelView(root) {
   function renderLogs() {
     const t = state.tunnels[name];
     if (!t) return;
-    patch(logState, h('span', { class: `dot ${stateTone(t.state)}` }), stateLabel(t.state));
+    patch(logState, h('span', { class: `dot ${stateTone(shownState(t))}` }), stateLabel(shownState(t)));
     const q = logFilter.value.trim().toLowerCase();
     const lines = (state.logs[name] ?? []).filter((e) => !q || e.message.toLowerCase().includes(q));
     fill(logView, lines.length
@@ -756,15 +769,17 @@ function tunnelView(root) {
       renderMetrics();
       metricsTimer = setInterval(renderMetrics, 3000);
     } else {
-      fill(panel, tiles, errorNote, configCard);
+      fill(panel, tiles, originNoteEl, errorNote, configCard);
       renderConfig(state.tunnels[name]);
     }
   }
 
   function renderHead(t) {
-    const tone = stateTone(t.state);
+    crumbName.textContent = displayName(t);
+    title.textContent = displayName(t);
+    const tone = stateTone(shownState(t));
     pill.className = `status-pill ${tone}`;
-    patch(pill, h('span', { class: `dot ${tone}` }), stateLabel(t.state));
+    patch(pill, h('span', { class: `dot ${tone}` }), stateLabel(shownState(t)));
     urlLink.href = urlOf(t);
     urlLink.textContent = urlOf(t);
     const disabled = busy.has(name);
@@ -789,7 +804,8 @@ function tunnelView(root) {
       state = applyEvent(state, 'removed', { name });
       if (res.warnings.length) toast(`Removed, but Cloudflare cleanup was incomplete: ${res.warnings.join('; ')}`, 'error');
       else toast(`Deleted ${name}`);
-      go({ view: 'overview' });
+      if (stillOn('tunnel', name)) go({ view: 'overview' });
+      else render();
     } catch (err) {
       toast(`Delete failed: ${err.message}`, 'error');
       deleting = false;
@@ -818,6 +834,9 @@ function tunnelView(root) {
       tile('language', 'Zone', t.config.zone),
       tile('memory', 'PID', t.pid ? String(t.pid) : '—'),
       tile('swap_vert', 'Tunnel ID', t.tunnelId ? t.tunnelId.slice(0, 8) : '—'));
+    const why = originNote(t);
+    originNoteEl.hidden = !why;
+    originNoteEl.textContent = why;
     errorNote.hidden = !t.lastError;
     errorNote.textContent = t.lastError ?? '';
   }
@@ -834,7 +853,7 @@ function tunnelView(root) {
       renderConfirm(t);
       if (state.tab === 'details') {
         renderTiles(t);
-        const key = JSON.stringify(t.config);
+        const key = JSON.stringify([t.config, t.originHost]);
         if (key !== lastConfigKey) { lastConfigKey = key; renderConfig(t); }
       }
       if (state.tab === 'logs') renderLogs();
@@ -849,6 +868,7 @@ function tunnelView(root) {
 // New tunnel -----------------------------------------------------------------
 
 function newTunnelView(root) {
+  const label = h('input', { class: 'input', placeholder: 'Optional, e.g. My App API' });
   const port = h('input', { class: 'input mono', inputmode: 'numeric', placeholder: '3000' });
   const sub = h('input', { placeholder: 'my-app', autocapitalize: 'off', spellcheck: 'false', 'aria-label': 'Subdomain' });
   const zoneSelect = h('select', { 'aria-label': 'Zone' });
@@ -880,6 +900,7 @@ function newTunnelView(root) {
           h('span', { class: 'field-error', 'data-error': 'subdomain' }),
           h('span', { class: 'field-error', 'data-error': 'zone' })),
         h('div', { class: 'preview' }, icon('public', 'first'), previewTo, icon('arrow_forward'), previewFrom),
+        field('Display name', label, 'label'),
         switchButton('Start it now', startNow, (on) => { startNow = on; }),
         formError),
       h('div', { class: 'card-foot' },
@@ -890,7 +911,7 @@ function newTunnelView(root) {
     e.preventDefault();
     for (const el of form.querySelectorAll('[data-error]')) el.textContent = '';
     formError.textContent = '';
-    const result = validateTunnelForm({ port: port.value, subdomain: sub.value, zone: zoneSelect.value, protocol });
+    const result = validateTunnelForm({ port: port.value, subdomain: sub.value, zone: zoneSelect.value, protocol, label: label.value });
     if (!result.ok) {
       for (const [k, msg] of Object.entries(result.errors)) form.querySelector(`[data-error="${k}"]`).textContent = msg;
       return;
@@ -899,7 +920,8 @@ function newTunnelView(root) {
     try {
       const created = await api('/api/tunnels', { method: 'POST', body: { ...result.value, start: startNow } });
       state = applyEvent(state, 'added', { name: created.name, tunnel: created });
-      go({ view: 'tunnel', name: created.name });
+      if (stillOn('new')) go({ view: 'tunnel', name: created.name });
+      else { toast(`Added ${displayName(created)}`); render(); }
     } catch (err) {
       formError.replaceChildren(icon('error'), err.message);
       submit.disabled = false;

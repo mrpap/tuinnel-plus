@@ -106,6 +106,13 @@ describe('Sidebar', () => {
     expect(frame).toContain('app');
   });
 
+  test('a connected tunnel whose local service is silent shows the port-down symbol', () => {
+    const { lastFrame } = render(
+      <Sidebar tunnels={[makeTunnel({ name: 'app', state: 'connected', origin: 'silent' })]} selectedTunnel="app" focused={false} />
+    );
+    expect(lastFrame()).toContain('\u26A0');
+  });
+
   test('shows empty state when no tunnels', () => {
     const { lastFrame } = render(
       <Sidebar tunnels={[]} selectedTunnel={null} focused={false} />

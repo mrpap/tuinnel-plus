@@ -27,3 +27,14 @@ export function validateSubdomain(subdomain: string, throwOnError = true): strin
   }
   return normalized;
 }
+
+export const MAX_LABEL_LENGTH = 60;
+
+/** A display name, trimmed; undefined when blank. Throws when it is too long. */
+export function normalizeLabel(label: string): string | undefined {
+  const trimmed = label.trim();
+  if (trimmed.length > MAX_LABEL_LENGTH) {
+    throw new Error(`The display name can be at most ${MAX_LABEL_LENGTH} characters`);
+  }
+  return trimmed || undefined;
+}

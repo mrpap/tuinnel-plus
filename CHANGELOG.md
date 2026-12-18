@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.6
 
 - Tunnels can have a display name, set in the web UI, the terminal dashboard or with `add --label`. It is shown instead of the subdomain and lists are sorted by it, so related tunnels stay together. The subdomain, DNS record and Cloudflare tunnel stay as they are, and changing only the display name does not restart a running tunnel
 - The sidebars list tunnels alphabetically. The web UI's sidebar shows the port next to the name and each tunnel's full address below it

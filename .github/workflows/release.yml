@@ -59,6 +59,14 @@ jobs:
       - if: steps.version.outputs.release == 'true'
         run: bun run test
 
+      # Tagged locally before the build that staging runs, so the package reports its version without
+      # a commit hash (src/build-info.ts treats a tagged commit as a release). Pushed only after staging.
+      - name: Mark the commit as the release
+        if: steps.version.outputs.release == 'true'
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: git tag "$TAG" "$GITHUB_SHA"
+
       - name: Stage on npm
         if: steps.version.outputs.release == 'true'
         run: |
@@ -69,14 +77,12 @@ jobs:
             npm stage publish . --access public --provenance
           fi
 
-      # Tagged only once staging worked, so a failed run can simply be re-run.
+      # Pushed only once staging worked, so a failed run can simply be re-run.
       - name: Tag the release
         if: steps.version.outputs.release == 'true'
         env:
           TAG: ${{ steps.version.outputs.tag }}
-        run: |
-          git tag "$TAG" "$GITHUB_SHA"
-          git push origin "$TAG"
+        run: git push origin "$TAG"
 
       - name: Create GitHub release
         if: steps.version.outputs.release == 'true'

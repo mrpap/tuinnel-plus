@@ -9,6 +9,9 @@
 - `list` has a Display name column and is sorted by it; `list --json` includes `label`
 - Web UI: when a slow save, add or delete finishes after you have moved to another page, you stay there instead of being taken back; a short notice says it is done
 - Fix: with cloudflared 2026.12.2 or newer, which new installs download, tunnels stayed at "connecting" even though they worked. cloudflared added a field to the line that reports a connection, and tuinnel-plus now reads that line's fields by name
+- Fix: a tunnel started while its local service was down kept showing a Cloudflare error after the service came up, when the service listened only on IPv6 (`::1`), as Vite and other Node dev servers do on macOS. A tunnel started while nothing answers now sends traffic to `localhost`, which reaches the service on either address whenever it starts. Where `localhost` doesn't cover the address the service uses (on many Linux systems `localhost` is IPv4 only), the background service points the tunnel at that exact address within a few seconds and notes it in the tunnel's log. A service that answers on both addresses is still reached on `127.0.0.1`. For HTTPS services reached through `localhost`, cloudflared sends `localhost` as the TLS server name; certificates are still not checked
+- The background service checks that each running tunnel's local port answers: every 5 seconds while nothing does, every 15 seconds once it does. While nothing answers, the web UI shows the tunnel as "port down" with a note that visitors get an error page, and the terminal dashboard and `status` show it as port down too. While a tunnel runs, the web UI's Origin row shows where it sends traffic
+- Fix: `status` reported a service that listens only on IPv6 as port down
 - Releases are tagged and published automatically when a new version is merged into `main`
 
 ## 0.1.5

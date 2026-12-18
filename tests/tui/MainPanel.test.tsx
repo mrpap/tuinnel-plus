@@ -17,6 +17,8 @@ function makeTunnel(overrides: Partial<TunnelRuntime> = {}): TunnelRuntime {
     connectedAt: Date.now() - 754000, // ~12min 34sec ago
     lastError: null,
     connections: [],
+    origin: null,
+    originHost: null,
     ...overrides,
   };
 }
@@ -39,6 +41,26 @@ describe('MainPanel', () => {
     const frame = lastFrame();
     expect(frame).toContain('angular.mysite.com');
     expect(frame).toContain(':4200');
+  });
+
+  test('a connected tunnel whose local service is silent says so', () => {
+    const tunnel = makeTunnel({ origin: 'silent' });
+    const { lastFrame } = render(
+      <MainPanel tunnel={tunnel} focused={false} activeTab="details" logFilter={null} logPaused={false} />
+    );
+    const frame = lastFrame()!;
+    expect(frame).toContain('PORT DOWN');
+    expect(frame).toContain('Nothing answers on :4200');
+  });
+
+  test('a tunnel whose local service answers shows no warning', () => {
+    const tunnel = makeTunnel({ origin: 'answering' });
+    const { lastFrame } = render(
+      <MainPanel tunnel={tunnel} focused={false} activeTab="details" logFilter={null} logPaused={false} />
+    );
+    const frame = lastFrame()!;
+    expect(frame).toContain('UP');
+    expect(frame).not.toContain('Nothing answers');
   });
 
   test('shows local URL', () => {

@@ -20,9 +20,28 @@ import { parseLogLine, extractRegistration, extractMetricsAddr } from '../cloudf
 import type { ConnectionEvent } from '../types.js';
 import { logger } from '../utils/logger.js';
 import { normalizeLabel } from '../utils/validation.js';
-import { resolveLoopback } from '../utils/port-probe.js';
+import {
+  chooseOriginHost,
+  isAnswering,
+  localhostFamilies,
+  probeOrigin,
+  type LoopbackSet,
+  type OriginHost,
+} from '../utils/origin.js';
 
 const MAX_EVENTS = 1000;
+
+/**
+ * How often the background service checks each running tunnel's local service: often while nothing
+ * answers, so a service that comes up is picked up quickly, and less often once it answers, so the
+ * service isn't sent a stream of empty connections (TLS servers log each one).
+ */
+export interface OriginCheckIntervals {
+  silentMs: number;
+  answeringMs: number;
+}
+
+export const ORIGIN_CHECK_INTERVALS: OriginCheckIntervals = { silentMs: 5000, answeringMs: 15000 };
 
 export interface TunnelServiceEvents {
   stateChange: { name: string; state: TunnelState; tunnel: TunnelRuntime };
@@ -46,6 +65,8 @@ export interface ProvisionSpec {
   protocol: 'http' | 'https';
   tunnelId?: string | null;
   connectorToken?: string | null;
+  /** Where the ingress rule sends traffic on this machine. */
+  originHost: OriginHost;
 }
 
 /** Everything that talks to Cloudflare or spawns cloudflared, injectable for tests. */
@@ -59,7 +80,22 @@ export interface CloudflareOps {
   /** Delete the tunnel and its DNS record. Returns problems instead of throwing. */
   deprovision(name: string, target: { subdomain: string; zone: string }, token: string, tunnelId: string | null): Promise<string[]>;
   launch(connectorToken: string): Promise<CloudflaredProcess>;
+  /** Point an existing tunnel's ingress rule at `spec.originHost`, leaving everything else alone. */
+  setOrigin(spec: ProvisionSpec & { tunnelId: string }, token: string, signal?: AbortSignal): Promise<void>;
 }
+
+/** How the service looks at the local side of a tunnel, injectable for tests. */
+export interface OriginOps {
+  /** Which loopback addresses accept a connection on the port. */
+  probe(port: number): Promise<LoopbackSet>;
+  /** Which loopback addresses `localhost` resolves to on this machine. */
+  resolveLocalhost(): Promise<LoopbackSet>;
+}
+
+const loopbackOrigins: OriginOps = {
+  probe: (port) => probeOrigin(port),
+  resolveLocalhost: () => localhostFamilies(),
+};
 
 export const cloudflareOps: CloudflareOps = {
   async provision(spec, token, { strictZone }) {
@@ -81,8 +117,7 @@ export const cloudflareOps: CloudflareOps = {
     }
 
     // Always rewrite the ingress rule, to correct any drift
-    const loopback = await resolveLoopback(spec.port);
-    await updateIngress(accountId, tunnelId, hostname, spec.port, spec.protocol, token, loopback);
+    await updateIngress(accountId, tunnelId, hostname, spec.port, spec.protocol, token, spec.originHost);
 
     if (zoneObj) {
       await createOrVerifyDns(zoneObj.id, hostname, tunnelId, token);
@@ -99,6 +134,11 @@ export const cloudflareOps: CloudflareOps = {
 
   async launch(connectorToken) {
     return spawnCloudflared(await ensureBinary(), connectorToken);
+  },
+
+  async setOrigin(spec, token, signal) {
+    const accountId = await discoverAccountId(token);
+    await updateIngress(accountId, spec.tunnelId, `${spec.subdomain}.${spec.zone}`, spec.port, spec.protocol, token, spec.originHost, signal);
   },
 };
 
@@ -145,6 +185,8 @@ function makeRuntime(name: string, config: TunnelConfig): TunnelRuntime {
     connectedAt: 0,
     lastError: null,
     connections: [],
+    origin: null,
+    originHost: null,
   };
 }
 
@@ -159,13 +201,32 @@ export class TunnelService extends EventEmitter {
   private store: ConfigStore;
   private pids: PidOps;
   private cf: CloudflareOps;
+  private origins: OriginOps;
+  private originTimer: ReturnType<typeof setInterval> | null = null;
+  private checkingOrigins = false;
+  /** When each running tunnel is next due a check by the monitor. */
+  private nextOriginCheck = new Map<string, number>();
+  /**
+   * Ingress writes made by the monitor, per tunnel. start() and Cloudflare cleanup cancel them and
+   * wait for them to settle, so a slow write can never land after, and overwrite, what a restart wrote.
+   */
+  private originWrites = new Map<string, { done: Promise<void>; abort: AbortController }>();
+  /** Tunnels whose last re-point failed, so the failure is logged once rather than every check. */
+  private originFailures = new Set<string>();
 
-  constructor(token: string, store: ConfigStore = fileStore, pids: PidOps = filePids, cf: CloudflareOps = cloudflareOps) {
+  constructor(
+    token: string,
+    store: ConfigStore = fileStore,
+    pids: PidOps = filePids,
+    cf: CloudflareOps = cloudflareOps,
+    origins: OriginOps = loopbackOrigins,
+  ) {
     super();
     this.token = token;
     this.store = store;
     this.pids = pids;
     this.cf = cf;
+    this.origins = origins;
   }
 
   setToken(token: string): void {
@@ -201,7 +262,7 @@ export class TunnelService extends EventEmitter {
 
     try {
       const { tunnelId, connectorToken } = await this.cf.provision(
-        { name, subdomain, zone, port, protocol }, this.token, { strictZone: true },
+        { name, subdomain, zone, port, protocol, originHost: await this.chooseOrigin(port) }, this.token, { strictZone: true },
       );
       runtime.tunnelId = tunnelId;
       runtime.connectorToken = connectorToken;
@@ -324,13 +385,19 @@ export class TunnelService extends EventEmitter {
     this.setState(name, runtime, 'connecting');
 
     try {
+      await this.cancelOriginWrite(name);
+      const answers = await this.origins.probe(runtime.config.port);
+      const originHost = chooseOriginHost(answers, await this.origins.resolveLocalhost());
       const { tunnelId, connectorToken } = await this.cf.provision(
-        { name, ...runtime.config, tunnelId: runtime.tunnelId, connectorToken: runtime.connectorToken },
+        { name, ...runtime.config, tunnelId: runtime.tunnelId, connectorToken: runtime.connectorToken, originHost },
         this.token,
         { strictZone: false },
       );
       runtime.tunnelId = tunnelId;
       runtime.connectorToken = connectorToken;
+      runtime.originHost = originHost;
+      runtime.origin = isAnswering(answers) ? 'answering' : 'silent';
+      this.originFailures.delete(name);
 
       const proc = await this.cf.launch(connectorToken);
       this.processes.set(name, proc);
@@ -346,6 +413,8 @@ export class TunnelService extends EventEmitter {
       this.persistTunnelState(name, 'running');
     } catch (err) {
       runtime.lastError = err instanceof Error ? err.message : String(err);
+      runtime.origin = null;
+      runtime.originHost = null;
       this.setState(name, runtime, 'error');
       throw err;
     }
@@ -382,6 +451,9 @@ export class TunnelService extends EventEmitter {
     runtime.pid = null;
     runtime.metricsPort = null;
     runtime.connectedAt = 0;
+    runtime.origin = null;
+    runtime.originHost = null;
+    this.nextOriginCheck.delete(name);
     this.setState(name, runtime, 'stopped');
     if (opts.persist) this.persistTunnelState(name, 'stopped');
   }
@@ -443,6 +515,7 @@ export class TunnelService extends EventEmitter {
    * including ones that happened to be down at shutdown.
    */
   async shutdown(): Promise<void> {
+    this.stopOriginMonitor();
     const stopPromises: Promise<void>[] = [];
     for (const name of this.processes.keys()) {
       stopPromises.push(this.stopProcess(name, { persist: false }));
@@ -450,7 +523,149 @@ export class TunnelService extends EventEmitter {
     await Promise.allSettled(stopPromises);
   }
 
+  // -- Origin monitor --
+
+  /**
+   * Check every running tunnel's local service on an interval, so the dashboard shows when nothing
+   * answers and a tunnel follows a service that comes up where its current target can't reach.
+   */
+  startOriginMonitor(intervals: OriginCheckIntervals = ORIGIN_CHECK_INTERVALS): void {
+    this.stopOriginMonitor();
+    const tickMs = Math.min(intervals.silentMs, intervals.answeringMs);
+    this.originTimer = setInterval(() => { void this.checkDueOrigins(Date.now(), intervals); }, tickMs);
+    this.originTimer.unref?.();
+  }
+
+  stopOriginMonitor(): void {
+    if (this.originTimer) clearInterval(this.originTimer);
+    this.originTimer = null;
+  }
+
+  /** Check every running tunnel now. */
+  async checkOrigins(): Promise<void> {
+    await this.runOriginChecks(() => true, () => {});
+  }
+
+  /** Check the running tunnels that are due, and schedule each one's next check by what it found. */
+  async checkDueOrigins(now: number, intervals: OriginCheckIntervals = ORIGIN_CHECK_INTERVALS): Promise<void> {
+    await this.runOriginChecks(
+      (name) => now >= (this.nextOriginCheck.get(name) ?? 0),
+      (name, origin) => this.nextOriginCheck.set(name, now + (origin === 'silent' ? intervals.silentMs : intervals.answeringMs)),
+    );
+  }
+
+  /** One pass. A pass that starts while another runs does nothing; re-points run outside the pass. */
+  private async runOriginChecks(
+    due: (name: string) => boolean,
+    checked: (name: string, origin: 'answering' | 'silent') => void,
+  ): Promise<void> {
+    if (this.checkingOrigins) return;
+    this.checkingOrigins = true;
+    try {
+      const running = [...this.processes].filter(([name]) => due(name));
+      if (running.length === 0) return;
+      const localhost = await this.origins.resolveLocalhost();
+      await Promise.all(running.map(async ([name, proc]) => {
+        const origin = await this.checkOrigin(name, proc, localhost);
+        if (origin) checked(name, origin);
+      }));
+    } catch (err) {
+      logger.warn(`Checking local services failed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      this.checkingOrigins = false;
+    }
+  }
+
+  /** Probe one tunnel's port and record what answers. Returns the result, or null if it no longer applies. */
+  private async checkOrigin(
+    name: string,
+    proc: CloudflaredProcess,
+    localhost: LoopbackSet,
+  ): Promise<'answering' | 'silent' | null> {
+    const runtime = this.tunnels.get(name);
+    if (!runtime) return null;
+    const config = runtime.config;
+    const answers = await this.origins.probe(config.port);
+    // The tunnel was stopped, restarted or reconfigured meanwhile: this result describes the old one
+    if (this.processes.get(name) !== proc || runtime.config.port !== config.port) return null;
+
+    const origin = isAnswering(answers) ? 'answering' : 'silent';
+    if (origin !== runtime.origin) {
+      runtime.origin = origin;
+      this.emit('stateChange', { name, state: runtime.state, tunnel: runtime });
+    }
+
+    // Only a service that answers says where to send traffic; one that stopped may come back anywhere
+    const originHost = chooseOriginHost(answers, localhost);
+    const settled = runtime.config === config && !this.stopping.has(name) && runtime.state !== 'restarting';
+    if (origin === 'answering' && originHost === runtime.originHost) this.originFailures.delete(name);
+    if (origin === 'answering' && settled && originHost !== runtime.originHost && runtime.tunnelId && !this.originWrites.has(name)) {
+      const abort = new AbortController();
+      const done = this.pointAt(name, proc, runtime, config, runtime.tunnelId, originHost, abort.signal)
+        .finally(() => this.originWrites.delete(name));
+      this.originWrites.set(name, { done, abort });
+    }
+    return origin;
+  }
+
+  /** Point a running tunnel's ingress at `originHost`. Never throws: a failure is logged once and retried next check. */
+  private async pointAt(
+    name: string,
+    proc: CloudflaredProcess,
+    runtime: TunnelRuntime,
+    config: TunnelConfig,
+    tunnelId: string,
+    originHost: OriginHost,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const port = config.port;
+    const current = () => this.processes.get(name) === proc && runtime.config === config;
+    try {
+      await this.cf.setOrigin(
+        { name, ...config, tunnelId, connectorToken: runtime.connectorToken, originHost },
+        this.token,
+        signal,
+      );
+    } catch (err) {
+      if (signal.aborted || !current() || this.originFailures.has(name)) return;
+      this.originFailures.add(name);
+      const msg = `Could not point the tunnel at ${originHost}:${port}, where the local service answers: ` +
+        `${err instanceof Error ? err.message : String(err)}. Retrying.`;
+      logger.warn(`${name}: ${msg}`);
+      this.addEvent(name, runtime, 'WRN', msg);
+      return;
+    }
+    // A restart waits for this write and then writes its own target, which then stands
+    if (!current()) return;
+    this.originFailures.delete(name);
+    runtime.originHost = originHost;
+    this.addEvent(name, runtime, 'INF', `Local service answers on ${originHost}:${port}; the tunnel now sends traffic there`);
+  }
+
   // -- Private helpers --
+
+  /**
+   * Cancel a monitor write still in flight and wait until it has settled, so it can't land after,
+   * and overwrite, what the caller writes next. The caller rewrites the ingress anyway.
+   */
+  private async cancelOriginWrite(name: string): Promise<void> {
+    const write = this.originWrites.get(name);
+    if (!write) return;
+    write.abort.abort();
+    await write.done;
+  }
+
+  private async chooseOrigin(port: number): Promise<OriginHost> {
+    const [answers, localhost] = await Promise.all([this.origins.probe(port), this.origins.resolveLocalhost()]);
+    return chooseOriginHost(answers, localhost);
+  }
+
+  private addEvent(name: string, runtime: TunnelRuntime, level: ConnectionEvent['level'], message: string): void {
+    runtime.connections.push({ timestamp: new Date(), level, message });
+    if (runtime.connections.length > MAX_EVENTS) runtime.connections.shift();
+    this.emit('stateChange', { name, state: runtime.state, tunnel: runtime });
+  }
+
 
   private wireProcess(name: string, proc: CloudflaredProcess, runtime: TunnelRuntime): void {
     // Exit handler
@@ -458,6 +673,9 @@ export class TunnelService extends EventEmitter {
       this.processes.delete(name);
       this.pids.remove(name);
       runtime.pid = null;
+      runtime.origin = null;
+      runtime.originHost = null;
+      this.nextOriginCheck.delete(name);
       if (runtime.state !== 'stopped' && !this.stopping.has(name)) {
         if (code !== 0) {
           runtime.lastError = `cloudflared exited with code ${code}`;
@@ -532,6 +750,7 @@ export class TunnelService extends EventEmitter {
   }
 
   private async deleteCloudflareResources(name: string, runtime: TunnelRuntime): Promise<string[]> {
+    await this.cancelOriginWrite(name);
     const warnings = await this.cf.deprovision(
       name,
       { subdomain: runtime.config.subdomain, zone: runtime.config.zone },

@@ -114,15 +114,32 @@ export function stateTone(state) {
     case 'connected': return 'ok';
     case 'connecting':
     case 'restarting':
-    case 'creating': return 'warn';
+    case 'creating':
+    case 'port_down': return 'warn';
     case 'error':
-    case 'port_down':
     case 'disconnected': return 'danger';
     default: return 'muted';
   }
 }
 
 export const stateLabel = (state) => state.replace('_', ' ');
+
+/** The state to show: a connected tunnel whose local service doesn't answer shows as port down. */
+export function shownState(t) {
+  return t.state === 'connected' && t.origin === 'silent' ? 'port_down' : t.state;
+}
+
+/** Where the tunnel sends traffic on this machine; localhost when the service hasn't said. */
+export function originUrl(t) {
+  return `${t.config.protocol}://${t.originHost ?? 'localhost'}:${t.config.port}`;
+}
+
+/** Why a running tunnel serves an error page, or '' when its local service answers. */
+export function originNote(t) {
+  if (shownState(t) !== 'port_down') return '';
+  return `Nothing on this machine answers on port ${t.config.port}, so visitors get a Cloudflare error page. ` +
+    'Start the service and the tunnel picks it up on its own, no restart needed.';
+}
 
 export function formatUptime(connectedAt, now = Date.now()) {
   if (!connectedAt) return '—';

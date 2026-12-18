@@ -29,6 +29,7 @@ $ tuinnel-plus
 - **Display names** — Give a tunnel a name of your own ("Revolter API") without touching its subdomain. Lists are sorted by it, so naming related tunnels alike keeps them together
 - **Quick tunnels** — Zero-config tunnels via `trycloudflare.com` (no account needed)
 - **Remembers what was running** — Tunnels that were running come back after a restart or reboot
+- **Start in any order** — A tunnel started before its local service picks the service up once it answers, on IPv4 or IPv6, without a restart (quick tunnels on Linux excepted: restart them if the service listens only on IPv6). While nothing answers on the port, the dashboards and `status` show the tunnel as port down
 - **Smart defaults** — Suggests subdomain names from `package.json` and well-known ports (4200 = "angular", 5173 = "vite", …)
 - **Managed binary** — Downloads and manages the `cloudflared` binary for you
 - **Clean deletes** — Removing a tunnel also removes its DNS record and Cloudflare tunnel; `purge` finds leftovers

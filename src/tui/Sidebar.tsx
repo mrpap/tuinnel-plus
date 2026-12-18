@@ -1,7 +1,7 @@
 import React, { useMemo } from 'react';
 import { Box, Text } from 'ink';
 import type { TunnelRuntime } from '../types.js';
-import { getStateDisplay } from './state-display.js';
+import { getStateDisplay, shownState } from './state-display.js';
 import { color } from './use-color.js';
 import { byDisplayName, displayName } from '../utils/tunnel-order.js';
 
@@ -88,7 +88,7 @@ export function Sidebar({ tunnels, selectedTunnel, focused, height, searchQuery 
       )}
       {visibleTunnels.map(tunnel => {
         const isSelected = tunnel.name === selectedTunnel;
-        const { symbol, color: stateColor } = getStateDisplay(tunnel.state);
+        const { symbol, color: stateColor } = getStateDisplay(shownState(tunnel));
         const portStr = `:${tunnel.config.port}`;
         // Compact: one line per tunnel — symbol + display name + port
         const shown = displayName(tunnel);

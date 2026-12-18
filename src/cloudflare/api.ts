@@ -39,7 +39,11 @@ interface CfFetchOptions {
   method?: string;
   body?: unknown;
   params?: Record<string, string>;
+  /** Cancels the request and any retry still waiting. */
+  signal?: AbortSignal;
 }
+
+const CANCELLED = 'error: Cloudflare API request cancelled';
 
 export async function cfFetch<T extends z.ZodType>(
   endpoint: string,
@@ -63,7 +67,7 @@ export async function cfFetch<T extends z.ZodType>(
     requestInit.body = JSON.stringify(opts.body);
   }
 
-  return fetchWithRetry(url, requestInit, schema);
+  return fetchWithRetry(url, requestInit, schema, undefined, opts.signal);
 }
 
 function buildUrl(endpoint: string, params?: Record<string, string>): string {
@@ -85,19 +89,24 @@ async function fetchWithRetry<T extends z.ZodType>(
     retries5xx: 0,
     retriesNetwork: 0,
   },
+  signal?: AbortSignal,
 ): Promise<CFResponse<z.infer<T>>> {
+  if (signal?.aborted) throw new Error(CANCELLED);
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  const cancel = () => controller.abort();
+  signal?.addEventListener('abort', cancel, { once: true });
 
   let res: Response;
   try {
     res = await fetch(url, { ...init, signal: controller.signal });
   } catch (err: unknown) {
+    if (signal?.aborted) throw new Error(CANCELLED);
     // Network error or timeout — retry once after 2s
     if (retryState.retriesNetwork < MAX_NETWORK_RETRIES) {
       retryState.retriesNetwork++;
-      await sleep(2000);
-      return fetchWithRetry(url, init, schema, retryState);
+      await sleep(2000, signal);
+      return fetchWithRetry(url, init, schema, retryState, signal);
     }
     const message = err instanceof Error ? err.message : String(err);
     if (message.includes('abort')) {
@@ -106,22 +115,23 @@ async function fetchWithRetry<T extends z.ZodType>(
     throw new Error(`error: Network error connecting to Cloudflare API\n\n${message}`);
   } finally {
     clearTimeout(timeout);
+    signal?.removeEventListener('abort', cancel);
   }
 
   // Handle 429 rate limiting
   if (res.status === 429 && retryState.retries429 < MAX_429_RETRIES) {
     retryState.retries429++;
     const retryAfter = parseRetryAfter(res.headers.get('Retry-After'));
-    await sleep(retryAfter);
-    return fetchWithRetry(url, init, schema, retryState);
+    await sleep(retryAfter, signal);
+    return fetchWithRetry(url, init, schema, retryState, signal);
   }
 
   // Handle 5xx server errors
   if (res.status >= 500 && retryState.retries5xx < MAX_5XX_RETRIES) {
     retryState.retries5xx++;
     const backoff = retryState.retries5xx * 1000; // 1s, 2s
-    await sleep(backoff);
-    return fetchWithRetry(url, init, schema, retryState);
+    await sleep(backoff, signal);
+    return fetchWithRetry(url, init, schema, retryState, signal);
   }
 
   const json = await res.json().catch(() => {
@@ -174,8 +184,14 @@ function parseRetryAfter(header: string | null): number {
   return MIN_RETRY_DELAY_MS;
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise(resolve => setTimeout(resolve, ms));
+/** Wait `ms`; a signal that aborts ends the wait early with a cancellation error. */
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(new Error(CANCELLED));
+    const onAbort = () => { clearTimeout(timer); reject(new Error(CANCELLED)); };
+    const timer = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve(); }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
 }
 
 // -- Pagination generator --
@@ -357,6 +373,7 @@ export async function updateTunnelConfig(
   tunnelId: string,
   config: TunnelConfiguration,
   token: string,
+  signal?: AbortSignal,
 ): Promise<void> {
   await cfFetch(
     `/accounts/${accountId}/cfd_tunnel/${tunnelId}/configurations`,
@@ -365,6 +382,7 @@ export async function updateTunnelConfig(
     {
       method: 'PUT',
       body: config,
+      signal,
     },
   );
 }

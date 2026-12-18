@@ -24,14 +24,3 @@ export function probePort(
     });
   });
 }
-
-/**
- * Resolve which loopback address a port is listening on.
- * Tries IPv4 (127.0.0.1) first, then IPv6 (::1).
- * Returns the address string suitable for URLs, or '127.0.0.1' as fallback.
- */
-export async function resolveLoopback(port: number): Promise<string> {
-  if (await probePort(port, '127.0.0.1')) return '127.0.0.1';
-  if (await probePort(port, '::1')) return '[::1]';
-  return '127.0.0.1';
-}

@@ -156,6 +156,8 @@ export async function startDaemon(opts: StartDaemonOptions = {}): Promise<Runnin
       }
     }
 
+    // Last, so a failure above can't leave the monitor running
+    service.startOriginMonitor();
     return {
       port,
       host,

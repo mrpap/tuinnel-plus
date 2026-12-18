@@ -1,4 +1,4 @@
-import type { TunnelState } from '../types.js';
+import type { TunnelRuntime, TunnelState } from '../types.js';
 
 export interface StateDisplay {
   symbol: string;
@@ -32,4 +32,9 @@ export function getStateDisplay(state: TunnelState): StateDisplay {
 export function getStateIndicator(state: TunnelState): string {
   const { symbol, label } = getStateDisplay(state);
   return `${symbol} ${label}`;
+}
+
+/** The state to show: a connected tunnel whose local service doesn't answer shows as port down. */
+export function shownState(t: Pick<TunnelRuntime, 'state' | 'origin'>): TunnelState {
+  return t.state === 'connected' && t.origin === 'silent' ? 'port_down' : t.state;
 }

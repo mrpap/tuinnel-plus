@@ -1,9 +1,10 @@
 import Table from 'cli-table3';
 import { readConfig } from '../config/store.js';
 import { getRunningTunnels } from '../cloudflared/pid.js';
-import { probePort } from '../utils/port-probe.js';
+import { isAnswering, probeOrigin } from '../utils/origin.js';
 import { logger } from '../utils/logger.js';
 import type { DaemonClient } from '../client/daemon-client.js';
+import type { TunnelRuntime } from '../types.js';
 import { connectIfRunning } from '../client/connect.js';
 
 interface TunnelStatus {
@@ -52,7 +53,7 @@ export async function statusCommand(
 
     let status: TunnelStatus['status'] = 'connected';
     if (port > 0) {
-      const portAlive = await probePort(port);
+      const portAlive = isAnswering(await probeOrigin(port));
       if (!portAlive) {
         status = 'port_down';
       }
@@ -64,13 +65,19 @@ export async function statusCommand(
   printStatuses(statuses, options);
 }
 
+/** The service's own check when it has one; an older service doesn't, so probe both loopback addresses. */
+async function localServiceAnswers(t: TunnelRuntime): Promise<boolean> {
+  if (t.origin) return t.origin === 'answering';
+  return isAnswering(await probeOrigin(t.config.port));
+}
+
 /** Non-stopped tunnels as the background service reports them. */
 async function statusesFromDaemon(client: DaemonClient): Promise<TunnelStatus[]> {
   const statuses: TunnelStatus[] = [];
   for (const t of client.getAll().values()) {
     if (t.state === 'stopped') continue;
     let status: TunnelStatus['status'] = t.state;
-    if (t.state === 'connected' && !(await probePort(t.config.port))) status = 'port_down';
+    if (t.state === 'connected' && !(await localServiceAnswers(t))) status = 'port_down';
     statuses.push({
       name: t.name,
       publicUrl: t.publicUrl ?? `https://${t.config.subdomain}.${t.config.zone}`,

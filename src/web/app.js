@@ -1,6 +1,6 @@
 import {
   initialState, applySnapshot, applyEvent, applyLogs, needsLogHistory, visibleTunnels, tunnelCounts, isRunning,
-  stateTone, stateLabel, formatUptime, parseRoute, routeHash, validateTunnelForm, knownTheme, nextTheme, themeLabel, displayName, countText,
+  stateTone, stateLabel, formatUptime, parseRoute, routeHash, validateTunnelForm, knownTheme, nextTheme, themeLabel, displayName, countText, shownState, originNote, originUrl,
   ACCENT_PRESETS, DEFAULT_ACCENT_HUE, accentHex, brandSvg, versionText,
 } from './state.js';
 import { ICONS } from './icons.js';
@@ -345,7 +345,7 @@ const hostOf = (t) => `${t.config.subdomain}.${t.config.zone}`;
 const urlOf = (t) => t.publicUrl ?? `https://${hostOf(t)}`;
 
 function dot(t, extra = '') {
-  return h('span', { class: `dot ${stateTone(t.state)} ${extra}`.trim(), title: stateLabel(t.state) });
+  return h('span', { class: `dot ${stateTone(shownState(t))} ${extra}`.trim(), title: stateLabel(shownState(t)) });
 }
 
 // -- Chrome: sidebar, mobile bar, theme --------------------------------------
@@ -593,6 +593,7 @@ function tunnelView(root) {
   // Details
   const tiles = h('div', { class: 'tiles' });
   const errorNote = h('p', { class: 'error-note' });
+  const originNoteEl = h('p', { class: 'origin-note', role: 'status' });
   const configCard = h('section', { class: 'card' });
 
   function renderConfig(t) {
@@ -604,7 +605,7 @@ function tunnelView(root) {
       h('div', { class: 'kv' }, [
         ['Display name', t.config.label?.trim() || '—'],
         ['Public URL', urlOf(t)],
-        ['Origin', `${t.config.protocol}://localhost:${t.config.port}`],
+        ['Origin', originUrl(t)],
         ['Subdomain', t.config.subdomain],
         ['Zone', t.config.zone],
       ].map(([k, v]) => h('div', { class: 'kv-row' }, h('span', { class: 'k' }, k), h('span', { class: 'v' }, v)))));
@@ -696,7 +697,7 @@ function tunnelView(root) {
   function renderLogs() {
     const t = state.tunnels[name];
     if (!t) return;
-    patch(logState, h('span', { class: `dot ${stateTone(t.state)}` }), stateLabel(t.state));
+    patch(logState, h('span', { class: `dot ${stateTone(shownState(t))}` }), stateLabel(shownState(t)));
     const q = logFilter.value.trim().toLowerCase();
     const lines = (state.logs[name] ?? []).filter((e) => !q || e.message.toLowerCase().includes(q));
     fill(logView, lines.length
@@ -768,7 +769,7 @@ function tunnelView(root) {
       renderMetrics();
       metricsTimer = setInterval(renderMetrics, 3000);
     } else {
-      fill(panel, tiles, errorNote, configCard);
+      fill(panel, tiles, originNoteEl, errorNote, configCard);
       renderConfig(state.tunnels[name]);
     }
   }
@@ -776,9 +777,9 @@ function tunnelView(root) {
   function renderHead(t) {
     crumbName.textContent = displayName(t);
     title.textContent = displayName(t);
-    const tone = stateTone(t.state);
+    const tone = stateTone(shownState(t));
     pill.className = `status-pill ${tone}`;
-    patch(pill, h('span', { class: `dot ${tone}` }), stateLabel(t.state));
+    patch(pill, h('span', { class: `dot ${tone}` }), stateLabel(shownState(t)));
     urlLink.href = urlOf(t);
     urlLink.textContent = urlOf(t);
     const disabled = busy.has(name);
@@ -833,6 +834,9 @@ function tunnelView(root) {
       tile('language', 'Zone', t.config.zone),
       tile('memory', 'PID', t.pid ? String(t.pid) : '—'),
       tile('swap_vert', 'Tunnel ID', t.tunnelId ? t.tunnelId.slice(0, 8) : '—'));
+    const why = originNote(t);
+    originNoteEl.hidden = !why;
+    originNoteEl.textContent = why;
     errorNote.hidden = !t.lastError;
     errorNote.textContent = t.lastError ?? '';
   }
@@ -849,7 +853,7 @@ function tunnelView(root) {
       renderConfirm(t);
       if (state.tab === 'details') {
         renderTiles(t);
-        const key = JSON.stringify(t.config);
+        const key = JSON.stringify([t.config, t.originHost]);
         if (key !== lastConfigKey) { lastConfigKey = key; renderConfig(t); }
       }
       if (state.tab === 'logs') renderLogs();

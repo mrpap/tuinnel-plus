@@ -64,9 +64,10 @@ export async function updateIngress(
   protocol: 'http' | 'https',
   token: string,
   loopbackAddr: string = '127.0.0.1',
+  signal?: AbortSignal,
 ): Promise<void> {
   const config = buildSingleIngress(hostname, port, protocol, loopbackAddr);
-  await updateTunnelConfig(accountId, tunnelId, config, token);
+  await updateTunnelConfig(accountId, tunnelId, config, token, signal);
 }
 
 // -- DNS --

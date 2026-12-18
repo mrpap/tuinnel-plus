@@ -3,7 +3,7 @@ import { describe, test, expect } from 'bun:test';
 import {
   initialState, applySnapshot, applyEvent, applyLogs, needsLogHistory, visibleTunnels, tunnelCounts, stateTone, stateLabel, formatUptime,
   parseRoute, routeHash, validateTunnelForm, nextTheme, themeLabel,
-  oklchToHex, accentHex, ACCENT_PRESETS, DEFAULT_ACCENT_HUE, brandSvg, versionText, displayName, countText,
+  oklchToHex, accentHex, ACCENT_PRESETS, DEFAULT_ACCENT_HUE, brandSvg, versionText, displayName, countText, shownState, originNote, originUrl,
 } from '../../src/web/state.js';
 
 const wire = (name: string, extra: Record<string, unknown> = {}) => ({
@@ -115,10 +115,37 @@ describe('web state', () => {
 
   test('stateTone groups states for colouring', () => {
     expect(stateTone('connected')).toBe('ok');
-    for (const st of ['connecting', 'restarting', 'creating']) expect(stateTone(st)).toBe('warn');
-    for (const st of ['error', 'port_down', 'disconnected']) expect(stateTone(st)).toBe('danger');
+    for (const st of ['connecting', 'restarting', 'creating', 'port_down']) expect(stateTone(st)).toBe('warn');
+    for (const st of ['error', 'disconnected']) expect(stateTone(st)).toBe('danger');
     expect(stateTone('stopped')).toBe('muted');
     expect(stateLabel('port_down')).toBe('port down');
+  });
+
+  test('a connected tunnel whose local service is silent shows as port down', () => {
+    expect(shownState({ state: 'connected', origin: 'silent' })).toBe('port_down');
+    expect(shownState({ state: 'connected', origin: 'answering' })).toBe('connected');
+    expect(shownState({ state: 'connected' })).toBe('connected'); // older service
+    expect(shownState({ state: 'connecting', origin: 'silent' })).toBe('connecting');
+    expect(shownState({ state: 'stopped', origin: null })).toBe('stopped');
+  });
+
+  test('originNote explains a silent local service, and nothing otherwise', () => {
+    const t = (state: string, origin?: string | null) => ({ state, origin, config: { port: 8001 } });
+    expect(originNote(t('connected', 'silent'))).toContain('port 8001');
+    expect(originNote(t('connected', 'silent'))).toContain('picks it up');
+    expect(originNote(t('connected', 'answering'))).toBe('');
+    expect(originNote(t('stopped', null))).toBe('');
+    expect(originNote(t('connected', undefined))).toBe('');
+    expect(originNote(t('error', 'silent'))).toBe('');
+    expect(originNote(t('disconnected', 'silent'))).toBe('');
+  });
+
+  test('originUrl shows where the tunnel sends traffic, localhost when it is not running', () => {
+    const t = (originHost?: string | null) => ({ originHost, config: { port: 3000, protocol: 'http' } });
+    expect(originUrl(t('[::1]'))).toBe('http://[::1]:3000');
+    expect(originUrl(t('localhost'))).toBe('http://localhost:3000');
+    expect(originUrl(t(null))).toBe('http://localhost:3000');
+    expect(originUrl(t())).toBe('http://localhost:3000');
   });
 
   test('versionText shows the build commit when the daemon reports one', () => {

@@ -90,6 +90,32 @@ describe('cfFetch', () => {
     expect(capturedUrl).toContain('https://api.cloudflare.com/client/v4/zones');
   });
 
+  test('an aborted request stops waiting to retry and does not call again', async () => {
+    let calls = 0;
+    globalThis.fetch = async () => {
+      calls++;
+      return new Response(JSON.stringify({ success: false, errors: [], messages: [], result: null }), {
+        status: 429, headers: { 'Retry-After': '60' },
+      });
+    };
+    const controller = new AbortController();
+    const started = Date.now();
+    const req = cfFetch('/test', z.string(), 'token', { signal: controller.signal });
+    setTimeout(() => controller.abort(), 20);
+    await expect(req).rejects.toThrow('cancelled');
+    expect(Date.now() - started).toBeLessThan(5000);
+    expect(calls).toBe(1);
+  });
+
+  test('a request whose signal is already aborted never calls Cloudflare', async () => {
+    let calls = 0;
+    globalThis.fetch = async () => { calls++; return new Response('{}'); };
+    const controller = new AbortController();
+    controller.abort();
+    await expect(cfFetch('/test', z.string(), 'token', { signal: controller.signal })).rejects.toThrow('cancelled');
+    expect(calls).toBe(0);
+  });
+
   test('no retry on 4xx (non-429)', async () => {
     let callCount = 0;
     globalThis.fetch = async () => {

@@ -8,6 +8,7 @@
 - Saving a tunnel's settings without changing its port or protocol no longer restarts it, and other open dashboards see the change right away
 - `list` has a Display name column and is sorted by it; `list --json` includes `label`
 - Web UI: when a slow save, add or delete finishes after you have moved to another page, you stay there instead of being taken back; a short notice says it is done
+- Fix: with cloudflared 2026.12.2 or newer, which new installs download, tunnels stayed at "connecting" even though they worked. cloudflared added a field to the line that reports a connection, and tuinnel-plus now reads that line's fields by name
 - Releases are tagged and published automatically when a new version is merged into `main`
 
 ## 0.1.5

@@ -6,7 +6,8 @@ const PATTERNS = {
   logLine: /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)\s+(DBG|INF|WRN|ERR|FTL)\s+(.+)$/,
 
   // Registered tunnel connection connIndex=0 connection=<uuid> event=0 ip=<ip> location=<loc> protocol=<proto>
-  registration: /Registered tunnel connection\s+connIndex=(\d+)\s+connection=(\S+)\s+event=\d+\s+ip=(\S+)\s+location=(\S+)\s+protocol=(\S+)/,
+  // Fields are read by name: cloudflared adds new ones over time (2026.12 added key_exchange).
+  registration: /Registered tunnel connection\s+(.*)$/,
 
   // Starting metrics server on 127.0.0.1:20241/metrics
   metricsServer: /Starting metrics server on ([\d.]+:\d+)\/metrics/,
@@ -61,13 +62,19 @@ export function extractMetricsAddr(line: string): string | null {
 export function extractRegistration(line: string): Partial<ConnectionEvent> | null {
   const match = line.match(PATTERNS.registration);
   if (!match) return null;
-  return {
-    connIndex: parseInt(match[1], 10),
-    connectionId: match[2],
-    edgeIp: match[3],
-    location: match[4],
-    protocol: match[5],
-  };
+  const fields = new Map<string, string>();
+  for (const [, key, value] of match[1].matchAll(/(\w+)=(\S+)/g)) fields.set(key, value);
+  const connIndex = fields.get('connIndex');
+  if (connIndex === undefined || !/^\d+$/.test(connIndex)) return null;
+  const event: Partial<ConnectionEvent> = { connIndex: parseInt(connIndex, 10) };
+  const named: Array<[keyof ConnectionEvent, string]> = [
+    ['connectionId', 'connection'], ['edgeIp', 'ip'], ['location', 'location'], ['protocol', 'protocol'],
+  ];
+  for (const [prop, key] of named) {
+    const value = fields.get(key);
+    if (value !== undefined) (event as Record<string, unknown>)[prop] = value;
+  }
+  return event;
 }
 
 export function extractQuickTunnelUrl(line: string): string | null {

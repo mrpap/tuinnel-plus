@@ -563,3 +563,145 @@ describe('TunnelService origin', () => {
     expect(svc.get('app')!.originHost).toBeNull();
   });
 });
+
+describe('TunnelService overlapping starts', () => {
+  /** A Cloudflare fake whose provision waits until released, so a start can be caught halfway. */
+  function slowSetup(names: string[] = ['app']) {
+    const store = memStore(cfgWith(...names));
+    const cf = fakeCf();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const ports: number[] = [];
+    const provision = cf.provision.bind(cf);
+    cf.provision = async (spec, token, opts) => { ports.push(spec.port); await gate; return provision(spec, token, opts); };
+    const svc = new TunnelService('tok', store, memPids(), cf, fakeOrigins());
+    svc.loadFromConfig();
+    return { store, cf, svc, ports, release };
+  }
+
+  test('a start while the same tunnel is starting joins it instead of launching a second cloudflared', async () => {
+    const { cf, svc, release } = slowSetup();
+    const first = svc.start('app');
+    const second = svc.start('app');
+    release();
+    await Promise.all([first, second]);
+    expect(cf.launched).toHaveLength(1);
+  });
+
+  test('a stop while the tunnel is starting cancels the start without waiting for Cloudflare', async () => {
+    const { store, cf, svc, release } = slowSetup();
+    store.current.tunnels.app.lastState = 'running';
+    const start = svc.start('app');
+    await svc.stop('app'); // returns although provision never finished
+    await start; // a start cancelled by the user isn't a failure
+    release();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(cf.launched).toHaveLength(0);
+    expect(svc.get('app')!.state).toBe('stopped');
+    expect(store.current.tunnels.app.lastState).toBe('stopped');
+  });
+
+  test('a cloudflared that was being launched when the start was cancelled is stopped', async () => {
+    const store = memStore(cfgWith('app'));
+    const cf = fakeCf();
+    let releaseLaunch!: () => void;
+    const launch = cf.launch.bind(cf);
+    cf.launch = async (t) => { await new Promise<void>((r) => { releaseLaunch = r; }); return launch(t); };
+    const svc = new TunnelService('tok', store, memPids(), cf, fakeOrigins());
+    svc.loadFromConfig();
+    const start = svc.start('app');
+    while (!releaseLaunch) await new Promise((r) => setTimeout(r, 0));
+    await svc.stop('app');
+    await start;
+    releaseLaunch();
+    for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
+    expect(cf.launched).toHaveLength(1);
+    expect(cf.launched[0].killed).toBe(1);
+    expect(svc.get('app')!.state).toBe('stopped');
+  });
+
+  test('shutdown while a tunnel is starting cancels it, and no start begins after', async () => {
+    const { cf, svc } = slowSetup();
+    const start = svc.start('app');
+    await svc.shutdown();
+    await start;
+    expect(cf.launched).toHaveLength(0);
+    await expect(svc.start('app')).rejects.toThrow('shutting down');
+  });
+
+  test('deleting a tunnel while it is starting cancels the start, so no cloudflared outlives it', async () => {
+    const { cf, svc, ports, release } = slowSetup();
+    const start = svc.start('app');
+    while (ports.length === 0) await new Promise((r) => setTimeout(r, 0));
+    const del = svc.delete('app');
+    await new Promise((r) => setTimeout(r, 5));
+    // Cloudflare cleanup waits for the start's own Cloudflare calls, which could otherwise recreate the tunnel after it
+    expect(cf.calls).not.toContain('deprovision:app');
+    release();
+    await del;
+    await start;
+    expect(cf.launched).toHaveLength(0);
+    expect(svc.get('app')).toBeUndefined();
+    expect(cf.calls.indexOf('provision:app')).toBeLessThan(cf.calls.indexOf('deprovision:app'));
+  });
+
+  test('a restart during a start provisions only after the cancelled start\'s Cloudflare calls have settled', async () => {
+    const { cf, svc, ports, release } = slowSetup();
+    const start = svc.start('app');
+    while (ports.length === 0) await new Promise((r) => setTimeout(r, 0));
+    const restart = svc.restart('app');
+    await start;
+    await new Promise((r) => setTimeout(r, 5));
+    expect(ports).toHaveLength(1); // the new start waits; two creates for one name could race
+    release();
+    await restart;
+    expect(ports).toHaveLength(2);
+    expect(cf.launched).toHaveLength(1);
+  });
+
+  test('tunnels left to auto-start when the service shuts down are not reported as failures', async () => {
+    const store = memStore(cfgWith('a', 'b'));
+    store.current.tunnels.a.lastState = 'running';
+    store.current.tunnels.b.lastState = 'running';
+    const cf = fakeCf();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const provision = cf.provision.bind(cf);
+    cf.provision = async (spec, token, opts) => { await gate; return provision(spec, token, opts); };
+    const svc = new TunnelService('tok', store, memPids(), cf, fakeOrigins());
+    svc.loadFromConfig();
+    const auto = svc.autoStart();
+    await new Promise((r) => setTimeout(r, 5));
+    const shutdown = svc.shutdown();
+    release();
+    await shutdown;
+    expect(await auto).toEqual([]);
+    expect(cf.launched).toHaveLength(0);
+  });
+
+  test('a port change while the tunnel is starting restarts it on the new port', async () => {
+    const { cf, svc, ports, release } = slowSetup();
+    const start = svc.start('app');
+    while (ports.length === 0) await new Promise((r) => setTimeout(r, 0)); // provisioning port 3000
+    const update = svc.update('app', { port: 4000 });
+    release();
+    await update;
+    await start;
+    expect(ports).toEqual([3000, 4000]);
+    expect(cf.launched).toHaveLength(1);
+    expect(svc.get('app')!.state).toBe('connecting');
+  });
+
+  test('renaming a tunnel while it is starting leaves one cloudflared, for the new name', async () => {
+    const { cf, svc, ports, release } = slowSetup();
+    const start = svc.start('app');
+    while (ports.length === 0) await new Promise((r) => setTimeout(r, 0));
+    const update = svc.update('app', { subdomain: 'web' });
+    release();
+    await update;
+    await start;
+    expect(cf.launched).toHaveLength(1);
+    expect(cf.launched[0].killed).toBe(0);
+    expect(svc.get('web')).toBeDefined();
+  });
+});

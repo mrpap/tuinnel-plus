@@ -76,10 +76,15 @@ export interface CloudflareOps {
    * With `strictZone`, an unknown zone fails before anything is created;
    * otherwise it only skips the DNS record.
    */
-  provision(spec: ProvisionSpec, token: string, opts: { strictZone: boolean }): Promise<{ tunnelId: string; connectorToken: string }>;
+  provision(
+    spec: ProvisionSpec,
+    token: string,
+    opts: { strictZone: boolean; signal?: AbortSignal },
+  ): Promise<{ tunnelId: string; connectorToken: string }>;
   /** Delete the tunnel and its DNS record. Returns problems instead of throwing. */
   deprovision(name: string, target: { subdomain: string; zone: string }, token: string, tunnelId: string | null): Promise<string[]>;
-  launch(connectorToken: string): Promise<CloudflaredProcess>;
+  /** Start cloudflared; with an aborted signal it doesn't. */
+  launch(connectorToken: string, signal?: AbortSignal): Promise<CloudflaredProcess>;
   /** Point an existing tunnel's ingress rule at `spec.originHost`, leaving everything else alone. */
   setOrigin(spec: ProvisionSpec & { tunnelId: string }, token: string, signal?: AbortSignal): Promise<void>;
 }
@@ -98,7 +103,7 @@ const loopbackOrigins: OriginOps = {
 };
 
 export const cloudflareOps: CloudflareOps = {
-  async provision(spec, token, { strictZone }) {
+  async provision(spec, token, { strictZone, signal }) {
     const accountId = await discoverAccountId(token);
     const hostname = `${spec.subdomain}.${spec.zone}`;
 
@@ -117,8 +122,10 @@ export const cloudflareOps: CloudflareOps = {
     }
 
     // Always rewrite the ingress rule, to correct any drift
-    await updateIngress(accountId, tunnelId, hostname, spec.port, spec.protocol, token, spec.originHost);
+    signal?.throwIfAborted();
+    await updateIngress(accountId, tunnelId, hostname, spec.port, spec.protocol, token, spec.originHost, signal);
 
+    signal?.throwIfAborted();
     if (zoneObj) {
       await createOrVerifyDns(zoneObj.id, hostname, tunnelId, token);
     } else {
@@ -132,8 +139,10 @@ export const cloudflareOps: CloudflareOps = {
     return result.warnings;
   },
 
-  async launch(connectorToken) {
-    return spawnCloudflared(await ensureBinary(), connectorToken);
+  async launch(connectorToken, signal) {
+    const binary = await ensureBinary();
+    signal?.throwIfAborted();
+    return spawnCloudflared(binary, connectorToken);
   },
 
   async setOrigin(spec, token, signal) {
@@ -141,6 +150,19 @@ export const cloudflareOps: CloudflareOps = {
     await updateIngress(accountId, spec.tunnelId, `${spec.subdomain}.${spec.zone}`, spec.port, spec.protocol, token, spec.originHost, signal);
   },
 };
+
+/** Settle with `promise`, or reject as soon as `signal` aborts (the promise itself keeps running). */
+function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(new Error('cancelled'));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new Error('cancelled'));
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (v) => { signal.removeEventListener('abort', onAbort); resolve(v); },
+      (e) => { signal.removeEventListener('abort', onAbort); reject(e); },
+    );
+  });
+}
 
 /** Thrown by delete() when the tunnel was removed locally but Cloudflare cleanup was incomplete. */
 export class PartialDeleteError extends Error {
@@ -195,6 +217,15 @@ export class TunnelService extends EventEmitter {
   /** Names being recreated by update(): their config entry is stale until create() replaces it. */
   private recreating = new Set<string>();
   private processes = new Map<string, CloudflaredProcess>();
+  /** Starts under way: a second start joins the first; stop, delete and shutdown cancel them. */
+  private starts = new Map<string, { done: Promise<void>; abort: AbortController }>();
+  /** Set by shutdown(), after which no tunnel starts. */
+  private shuttingDown = false;
+  /**
+   * Cloudflare provisioning still running for a start, cancelled or not. Cleanup waits for it, or it
+   * could recreate the tunnel just deleted.
+   */
+  private provisioning = new Map<string, Promise<unknown>>();
   /** Tunnels being stopped on purpose, so their exit isn't reported as an error. */
   private stopping = new Set<string>();
   private token: string;
@@ -304,7 +335,7 @@ export class TunnelService extends EventEmitter {
 
       // Stop, delete CF resources, recreate
       const wasRunning = runtime.state === 'connected' || runtime.state === 'connecting';
-      if (this.processes.has(name)) {
+      if (this.isActive(name)) {
         await this.stop(name);
       }
       await this.deleteCloudflareResources(name, runtime);
@@ -337,7 +368,7 @@ export class TunnelService extends EventEmitter {
       this.persistTunnel(name, updatedConfig);
 
       // A running tunnel restarts to pick up a new port or protocol; a label needs no restart
-      if (needsRestart && this.processes.has(name)) {
+      if (needsRestart && this.isActive(name)) {
         await this.restart(name);
       } else {
         this.emit('stateChange', { name, state: runtime.state, tunnel: runtime });
@@ -351,8 +382,8 @@ export class TunnelService extends EventEmitter {
       throw new Error(`Tunnel "${name}" not found`);
     }
 
-    // Stop process if running
-    if (this.processes.has(name)) {
+    // Stop the process, or cancel the start, so no cloudflared outlives the tunnel
+    if (this.isActive(name)) {
       await this.stop(name);
     }
 
@@ -371,7 +402,31 @@ export class TunnelService extends EventEmitter {
     }
   }
 
+  /**
+   * Start a tunnel. A start while one is under way joins it, rather than launching a second cloudflared.
+   * A start cancelled by stop(), delete() or shutdown() resolves without starting anything.
+   */
   async start(name: string): Promise<void> {
+    if (this.shuttingDown) throw new Error('The service is shutting down');
+    const inFlight = this.starts.get(name);
+    if (inFlight) return inFlight.done;
+    const abort = new AbortController();
+    const done = this.startProcess(name, abort.signal).finally(() => {
+      if (this.starts.get(name)?.abort === abort) this.starts.delete(name);
+    });
+    this.starts.set(name, { done, abort });
+    return done;
+  }
+
+  /** Cancel a start under way and wait until it has let go; a cloudflared it already launched is stopped. */
+  private async cancelStart(name: string): Promise<void> {
+    const start = this.starts.get(name);
+    if (!start) return;
+    start.abort.abort();
+    await start.done.catch(() => {});
+  }
+
+  private async startProcess(name: string, signal: AbortSignal): Promise<void> {
     const runtime = this.tunnels.get(name);
     if (!runtime) {
       throw new Error(`Tunnel "${name}" not found`);
@@ -386,20 +441,35 @@ export class TunnelService extends EventEmitter {
 
     try {
       await this.cancelOriginWrite(name);
-      const answers = await this.origins.probe(runtime.config.port);
-      const originHost = chooseOriginHost(answers, await this.origins.resolveLocalhost());
-      const { tunnelId, connectorToken } = await this.cf.provision(
+      // A cancelled start's Cloudflare calls may still be running: two creates for one name could race
+      await untilAborted(this.provisioning.get(name) ?? Promise.resolve(), signal);
+      const answers = await untilAborted(this.origins.probe(runtime.config.port), signal);
+      const originHost = chooseOriginHost(answers, await untilAborted(this.origins.resolveLocalhost(), signal));
+      const provisioned = this.cf.provision(
         { name, ...runtime.config, tunnelId: runtime.tunnelId, connectorToken: runtime.connectorToken, originHost },
         this.token,
-        { strictZone: false },
+        { strictZone: false, signal },
       );
+      const settled = provisioned.catch(() => {}).finally(() => {
+        if (this.provisioning.get(name) === settled) this.provisioning.delete(name);
+      });
+      this.provisioning.set(name, settled);
+      const { tunnelId, connectorToken } = await untilAborted(provisioned, signal);
       runtime.tunnelId = tunnelId;
       runtime.connectorToken = connectorToken;
       runtime.originHost = originHost;
       runtime.origin = isAnswering(answers) ? 'answering' : 'silent';
       this.originFailures.delete(name);
 
-      const proc = await this.cf.launch(connectorToken);
+      const launching = this.cf.launch(connectorToken, signal);
+      let proc: CloudflaredProcess;
+      try {
+        proc = await untilAborted(launching, signal);
+      } catch (err) {
+        // Cancelled while cloudflared was being launched: stop it if it comes up anyway
+        if (signal.aborted) launching.then((p) => p.kill(), () => {});
+        throw err;
+      }
       this.processes.set(name, proc);
 
       if (proc.pid) {
@@ -412,9 +482,14 @@ export class TunnelService extends EventEmitter {
       // Update persisted state
       this.persistTunnelState(name, 'running');
     } catch (err) {
-      runtime.lastError = err instanceof Error ? err.message : String(err);
       runtime.origin = null;
       runtime.originHost = null;
+      if (signal.aborted) {
+        // Cancelled on purpose: not a failure. Whoever cancelled decides what happens next.
+        if (this.tunnels.get(name) === runtime && runtime.state === 'connecting') this.setState(name, runtime, 'stopped');
+        return;
+      }
+      runtime.lastError = err instanceof Error ? err.message : String(err);
       this.setState(name, runtime, 'error');
       throw err;
     }
@@ -434,9 +509,13 @@ export class TunnelService extends EventEmitter {
       throw new Error(`Tunnel "${name}" not found`);
     }
 
+    // A start under way would launch its process after this returns: cancel it first
+    await this.cancelStart(name);
+
     const proc = this.processes.get(name);
     if (!proc) {
       this.setState(name, runtime, 'stopped');
+      if (opts.persist) this.persistTunnelState(name, 'stopped');
       return;
     }
 
@@ -497,9 +576,11 @@ export class TunnelService extends EventEmitter {
     const failed: string[] = [];
     for (const [name, runtime] of this.tunnels) {
       if (runtime.config.lastState === 'running' && !this.processes.has(name)) {
+        if (this.shuttingDown) break;
         try {
           await this.start(name);
         } catch (err) {
+          if (this.shuttingDown) break;
           const msg = err instanceof Error ? err.message : String(err);
           logger.warn(`Failed to auto-start tunnel "${name}": ${msg}`);
           failed.push(name);
@@ -515,7 +596,10 @@ export class TunnelService extends EventEmitter {
    * including ones that happened to be down at shutdown.
    */
   async shutdown(): Promise<void> {
+    this.shuttingDown = true;
     this.stopOriginMonitor();
+    // Starts under way would launch processes nobody stops: cancel them first
+    await Promise.allSettled([...this.starts.keys()].map((name) => this.cancelStart(name)));
     const stopPromises: Promise<void>[] = [];
     for (const name of this.processes.keys()) {
       stopPromises.push(this.stopProcess(name, { persist: false }));
@@ -644,6 +728,11 @@ export class TunnelService extends EventEmitter {
 
   // -- Private helpers --
 
+  /** Running, or on its way there. */
+  private isActive(name: string): boolean {
+    return this.processes.has(name) || this.starts.has(name);
+  }
+
   /**
    * Cancel a monitor write still in flight and wait until it has settled, so it can't land after,
    * and overwrite, what the caller writes next. The caller rewrites the ingress anyway.
@@ -751,6 +840,7 @@ export class TunnelService extends EventEmitter {
 
   private async deleteCloudflareResources(name: string, runtime: TunnelRuntime): Promise<string[]> {
     await this.cancelOriginWrite(name);
+    await this.provisioning.get(name);
     const warnings = await this.cf.deprovision(
       name,
       { subdomain: runtime.config.subdomain, zone: runtime.config.zone },

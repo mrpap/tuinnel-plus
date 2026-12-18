@@ -138,9 +138,11 @@ export async function startDaemon(opts: StartDaemonOptions = {}): Promise<Runnin
     if (opts.autoStart !== false && token) {
       const attempt = async () => {
         const failed = await service.autoStart();
+        if (stopped) return failed; // shutting down: not a failure, and nothing more to start
         try {
           await selfExpose.ensure();
         } catch (err) {
+          if (stopped) return failed;
           log(`Self-expose failed: ${err instanceof Error ? err.message : String(err)}`);
           failed.push('web UI');
         }
